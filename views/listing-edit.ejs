@@ -1,0 +1,15 @@
+<%- include('partials/head', { bodyClass: 'editor-page' }) %>
+<div class="pagehead">
+  <div>
+    <p class="crumbs"><a href="<%= portalPath %>/"><%= t('nav.listings') %></a> /</p>
+    <h1><%= listing.street_name %> <span class="muted">· <%= listing.settlement_name %></span></h1>
+    <p class="url small"><%= basePath %>/<%= listing.settlement_slug %>/<%= listing.listing_slug %>/</p>
+    <% if (owner.id !== me.id) { %><p class="flash warn"><%= t('editor.editingAs', { name: owner.full_name }) %></p><% } %>
+  </div>
+</div>
+
+<div id="editor" class="editor" aria-live="polite"></div>
+
+<script>window.KID_EDITOR = <%- JSON.stringify(boot).replace(/</g, '\\u003c') %>;</script>
+<script src="<%= assets %>/editor.js?v=<%= v %>"></script>
+<%- include('partials/foot') %>

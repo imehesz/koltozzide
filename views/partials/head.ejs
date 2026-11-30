@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="hu" data-theme="<%= me && me.ui_theme === 'dark' ? 'dark' : 'light' %>">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title><%= title %> · <%= t('portal.name') %></title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="<%= assets %>/portal.css?v=<%= v %>">
+</head>
+<body class="<%= typeof bodyClass !== 'undefined' ? bodyClass : '' %>">
+<header class="top">
+  <a class="brand" href="<%= me ? portalPath + '/' : basePath + '/' %>"><%- icon('logo', 'brand-mark') %><span>koltozzide.hu<small><%= t('portal.name') %></small></span></a>
+  <% if (me) { %>
+  <nav class="menu">
+    <a href="<%= portalPath %>/" class="<%= navActive === 'dashboard' ? 'on' : '' %>"><%- icon('listings') %><%= t('nav.listings') %></a>
+    <a href="<%= portalPath %>/profile" class="<%= navActive === 'profile' ? 'on' : '' %>"><%- icon('profile') %><%= t('nav.profile') %></a>
+    <% if (me.role === 'superadmin') { %><a href="<%= portalPath %>/admin" class="<%= navActive === 'admin' ? 'on' : '' %>"><%- icon('admin') %><%= t('nav.admin') %></a><% } %>
+    <form method="post" action="<%= portalPath %>/logout"><button type="submit" class="linklike"><%- icon('logout') %><%= t('nav.logout') %></button></form>
+  </nav>
+  <% } else { %>
+  <nav class="menu"><a href="<%= basePath %>/"><%- icon('external') %><%= t('nav.publicSite') %></a></nav>
+  <% } %>
+</header>
+<main class="page">
+<% if (flash) { %><div class="flash <%= flash.type %>"><%= flash.text %></div><% } %>

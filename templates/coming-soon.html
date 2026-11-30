@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="hu">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{t:soon.title}}</title>
+<meta name="description" content="{{t:soon.metaDescription}}">
+<meta property="og:title" content="{{t:soon.title}}">
+<meta property="og:description" content="{{t:soon.metaDescription}}">
+<meta property="og:image" content="{{page.canonicalUrl}}assets/hero.jpg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;1,500&family=Inter:wght@400;500&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box}
+body{margin:0;min-height:100svh;display:grid;place-items:center;background:#f3ebe0;color:#231d18;font:16px/1.6 Inter,system-ui,sans-serif;padding:24px 18px 40px;overflow-x:clip}
+main{max-width:640px;text-align:center;display:grid;justify-items:center}
+.logo{display:flex;align-items:center;gap:10px;font-family:"Cormorant Garamond",serif;font-size:26px;line-height:1;margin-bottom:28px}
+.logo svg{width:32px;height:32px;fill:none;stroke:#a2744a;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.pic{width:min(420px,88vw);aspect-ratio:1200/670;border-radius:24px;overflow:hidden;box-shadow:0 18px 40px rgba(35,29,24,.14);margin-bottom:30px}
+.pic img{width:100%;height:100%;object-fit:cover;display:block}
+small{color:#a2744a;font-size:14px;letter-spacing:.04em}
+h1{font-family:"Cormorant Garamond",serif;font-weight:500;font-size:clamp(44px,9vw,76px);line-height:1;margin:10px 0 18px;overflow-wrap:break-word;hyphens:auto}
+p{color:#6f6255;margin:0 0 10px;max-width:32em}
+.box{display:inline-block;animation:wobble 2.4s ease-in-out infinite;transform-origin:50% 90%}
+@keyframes wobble{0%,100%{transform:rotate(-6deg)}50%{transform:rotate(6deg) translateY(-3px)}}
+@media (prefers-reduced-motion: reduce){.box{animation:none}}
+footer{margin-top:34px;font-size:13px;color:#6f6255}
+</style>
+</head>
+<body>
+<main>
+  <span class="logo"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M4 15L16 5l12 10"/><path d="M7 13v13h18V13"/><path d="M13 26v-7h6v7"/><path d="M21 8V5h3v5.5"/></svg>koltozzide.hu</span>
+  <div class="pic">
+    <picture>
+      <source type="image/webp" media="(prefers-reduced-motion: reduce)" srcset="{{page.assets}}/hero-800.webp">
+      <source type="image/webp" srcset="{{page.assets}}/hero-anim-800.webp">
+      <img src="{{page.assets}}/hero-anim.gif" alt="" width="1200" height="670">
+    </picture>
+  </div>
+  <small>{{t:soon.eyebrow}}</small>
+  <h1>{{t:soon.headline}} <span class="box" aria-hidden="true">📦</span></h1>
+  <p>{{t:soon.text1}}</p>
+  <p>{{t:soon.text2}}</p>
+  <footer>© {{page.year}} koltozzide.hu</footer>
+</main>
+</body>
+</html>

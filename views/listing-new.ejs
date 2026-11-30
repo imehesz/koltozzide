@@ -1,0 +1,59 @@
+<%- include('partials/head') %>
+<section class="narrow card">
+  <h1><%= t('newListing.title') %></h1>
+  <p class="muted"><%= t('newListing.intro') %></p>
+  <% if (error) { %><div class="flash err"><%= error %></div><% } %>
+  <form method="post" action="<%= portalPath %>/listings" class="form" id="new-listing" enctype="multipart/form-data">
+    <div class="zipdrop" id="zipdrop" tabindex="0" role="button" aria-describedby="zip-hint">
+      <input type="file" name="zip" id="zip-input" accept=".zip,application/zip,application/x-zip-compressed" hidden>
+      <span class="zipdrop-icon"><%- icon('code') %></span>
+      <div class="zipdrop-text">
+        <b id="zip-title"><%= t('newListing.zipTitle') %></b>
+        <small id="zip-hint"><%= t('newListing.zipHint') %></small>
+      </div>
+      <button type="button" class="btn small ghost" id="zip-clear" hidden aria-label="<%= t('newListing.zipClear') %>">×</button>
+    </div>
+    <div class="or"><span><%= t('newListing.orManual') %></span></div>
+
+    <label><%= t('newListing.settlement') %> *
+      <div class="combo" id="combo">
+        <input type="text" id="settlement-input" name="settlementName" value="<%= form.settlementName || '' %>" autocomplete="off" required placeholder="<%= t('newListing.settlementPlaceholder') %>" role="combobox" aria-expanded="false" aria-controls="settlement-list">
+        <ul class="combo-list" id="settlement-list" role="listbox" hidden></ul>
+      </div>
+      <input type="hidden" name="settlement" id="settlement-slug" value="<%= form.settlement || '' %>">
+    </label>
+    <label><%= t('newListing.street') %> *
+      <input type="text" name="street" id="street-input" value="<%= form.street || '' %>" required maxlength="150" placeholder="<%= t('newListing.streetPlaceholder') %>">
+      <small><%= t('newListing.streetHint') %></small>
+    </label>
+    <div class="urlpreview">
+      <span class="muted small"><%= t('newListing.urlWillBe') %></span>
+      <code id="url-preview"><%= urlPrefix %><span id="u-town">…</span>/<span id="u-street">…</span>-<span class="muted"><%= t('newListing.idPlaceholder') %></span>/</code>
+    </div>
+    <button type="submit" class="btn primary wide" id="create-btn"><%= t('newListing.submit') %></button>
+  </form>
+</section>
+<script>
+window.KID_NEW = <%- JSON.stringify({
+  api: portalPath + '/api/settlements',
+  peek: portalPath + '/api/zip-peek',
+  maxZipMb: Math.round(maxZipMb),
+  s: {
+    pick: t('newListing.pickFromList'),
+    none: t('newListing.noMatch'),
+    zipTitle: t('newListing.zipTitle'),
+    zipReading: t('newListing.zipReading'),
+    zipSummary: t('newListing.zipSummary'),
+    zipNoConfig: t('newListing.zipNoConfig'),
+    zipNoLocation: t('newListing.zipNoLocation'),
+    zipFilled: t('newListing.zipFilled'),
+    zipTooBig: t('newListing.zipTooBig'),
+    submitZip: t('newListing.submitZip'),
+    submit: t('newListing.submit'),
+    working: t('newListing.working')
+  }
+}).replace(/</g, '\\u003c') %>;
+</script>
+<script src="<%= assets %>/slug.js?v=<%= v %>"></script>
+<script src="<%= assets %>/listing-new.js?v=<%= v %>"></script>
+<%- include('partials/foot') %>

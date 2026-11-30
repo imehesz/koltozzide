@@ -1,0 +1,20 @@
+<%# Shared header of the admin pages: title, tabs (agents | listings), page-wide actions. %>
+<div class="pagehead">
+  <div>
+    <h1><%= t('admin.title') %></h1>
+    <p class="muted"><%= t('admin.pendingCount', { n: pendingCount }) %></p>
+  </div>
+  <div class="head-actions">
+    <% if (adminTab === 'agents') { %>
+    <a class="btn" href="<%= portalPath %>/admin?agent=new#ugynok-urlap"><%= t('admin.addAgent') %></a>
+    <% } %>
+    <form method="post" action="<%= portalPath %>/admin/rebuild-all" onsubmit="return confirm(<%= JSON.stringify(t('admin.rebuildConfirm')) %>)">
+      <input type="hidden" name="back" value="<%= adminTab %>">
+      <button type="submit" class="btn"><%= t('admin.rebuildAll') %></button>
+    </form>
+  </div>
+</div>
+<nav class="tabs" aria-label="<%= t('admin.title') %>">
+  <a href="<%= portalPath %>/admin" class="<%= adminTab === 'agents' ? 'on' : '' %>"<%- adminTab === 'agents' ? ' aria-current="page"' : '' %>><%= t('admin.agents') %> <span class="count"><%= agentCount %></span></a>
+  <a href="<%= portalPath %>/admin/listings" class="<%= adminTab === 'listings' ? 'on' : '' %>"<%- adminTab === 'listings' ? ' aria-current="page"' : '' %>><%= t('admin.allListings') %> <span class="count"><%= listingCount %></span></a>
+</nav>

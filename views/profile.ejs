@@ -1,0 +1,34 @@
+<%- include('partials/head') %>
+<section class="narrow card">
+  <h1><%= t('profile.title') %></h1>
+  <p class="muted"><%= t('profile.intro') %></p>
+  <% if (error) { %><div class="flash err"><%= error %></div><% } %>
+  <form method="post" action="<%= portalPath %>/profile" enctype="multipart/form-data" class="form">
+    <div class="photo-row">
+      <div class="avatar"><% if (photoUrl) { %><img src="<%= photoUrl %>" alt=""><% } else { %><span><%= (me.full_name || '?').slice(0, 1) %></span><% } %></div>
+      <div>
+        <label><%= t('profile.photo') %><input type="file" name="photo" accept="image/jpeg,image/png,image/webp"></label>
+        <small class="muted"><%= t('profile.photoHint') %></small>
+        <% if (photoUrl) { %><label class="check"><input type="checkbox" name="remove_photo" value="1"> <%= t('profile.removePhoto') %></label><% } %>
+      </div>
+    </div>
+    <label><%= t('field.fullName') %> *<input type="text" name="full_name" value="<%= me.full_name %>" required maxlength="150"></label>
+    <label><%= t('field.phone') %><input type="tel" name="phone" value="<%= me.phone || '' %>" maxlength="50"><small><%= t('profile.phoneHint') %></small></label>
+    <label><%= t('field.agency') %><input type="text" name="agency_name" value="<%= me.agency_name || '' %>" maxlength="150"></label>
+    <label><%= t('field.email') %><input type="email" value="<%= me.email %>" disabled><small><%= t('profile.emailPrivate') %></small></label>
+    <fieldset class="themes">
+      <legend><%= t('profile.theme') %></legend>
+      <% ['light', 'dark'].forEach(function (th) { %>
+      <label class="theme-opt">
+        <input type="radio" name="ui_theme" value="<%= th %>" <%= (me.ui_theme === 'dark' ? 'dark' : 'light') === th ? 'checked' : '' %>>
+        <span class="swatch <%= th %>" aria-hidden="true"><i></i><i></i><i></i></span>
+        <%= t('profile.theme_' + th) %>
+      </label>
+      <% }); %>
+      <small><%= t('profile.themeHint') %></small>
+    </fieldset>
+    <button type="submit" class="btn primary wide"><%= t('profile.save') %></button>
+  </form>
+</section>
+<script src="<%= assets %>/profile.js?v=<%= v %>"></script>
+<%- include('partials/foot') %>

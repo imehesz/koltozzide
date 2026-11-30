@@ -1,0 +1,257 @@
+'use strict';
+const express = require('express');
+const multer = require('multer');
+const config = require('../config');
+const { knex, now } = require('../db');
+const { t, clientStrings } = require('../i18n');
+const auth = require('../auth');
+const build = require('../build');
+const images = require('../images');
+const listings = require('../listings');
+const listingConfig = require('../listing-config');
+const paths = require('../paths');
+const icons = require('../icons');
+const zipImport = require('../zip-import');
+
+const router = express.Router();
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: config.maxUploadBytes, files: 1 } });
+const P = config.portalPath;
+
+const wrap = fn => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+const clip = (v, n) => String(v || '').trim().slice(0, n);
+
+function flash(req, type, key, vars) {
+  req.session.flash = { type, text: t(key, vars) };
+}
+
+// ---- auth -----------------------------------------------------------------------------------
+
+router.get('/login', (req, res) => {
+  if (req.user) return res.redirect(P + '/');
+  res.render('login', { title: t('login.title'), email: '', error: null });
+});
+
+router.post('/login', wrap(async (req, res, next) => {
+  const email = clip(req.body.email, 191).toLowerCase();
+  const u = await knex('users').where({ email }).first();
+  const ok = u && (await auth.checkPassword(req.body.password, u.password_hash));
+  let error = null;
+  if (!ok) error = t('login.bad');
+  else if (u.status === 'pending') error = t('login.pending');
+  else if (u.status !== 'active') error = t('login.suspended');
+  if (error) return res.status(401).render('login', { title: t('login.title'), email, error });
+
+  req.session.regenerate(err => {
+    if (err) return next(err);
+    req.session.userId = u.id;
+    auth.saveAndRedirect(req, res, next, P + (u.role === 'superadmin' ? '/admin' : '/'));
+  });
+}));
+
+router.post('/logout', (req, res) => {
+  req.session.destroy(() => res.redirect(P + '/login'));
+});
+
+router.get('/register', (req, res) => {
+  if (req.user) return res.redirect(P + '/');
+  res.render('register', { title: t('register.title'), form: {}, error: null });
+});
+
+router.post('/register', wrap(async (req, res) => {
+  const form = auth.readAgentForm(req.body);
+  const pw = String(req.body.password || '');
+  const errKey = await auth.agentFormError(form, pw);
+  if (errKey) return res.status(400).render('register', { title: t('register.title'), form, error: t(errKey) });
+
+  const ts = now();
+  await knex('users').insert(Object.assign({}, form, {
+    password_hash: await auth.hashPassword(pw),
+    role: 'agent',
+    status: 'pending',
+    created_at: ts,
+    updated_at: ts,
+  }));
+  res.render('register-done', { title: t('register.doneTitle') });
+}));
+
+// ---- everything below needs a logged-in, active user -----------------------------------------
+
+router.use(auth.requireUser);
+
+router.get('/', wrap(async (req, res) => {
+  const rows = await knex('listings').where({ user_id: req.user.id }).orderBy('updated_at', 'desc');
+  const fs = require('fs');
+  const path = require('path');
+  const items = rows.map(l => {
+    const thumbFile = path.join(paths.previewDir(l), 'img', 'hero_thumb.webp');
+    let thumb = null;
+    try { thumb = paths.previewPath(l) + 'img/hero_thumb.webp?v=' + Math.round(fs.statSync(thumbFile).mtimeMs); } catch (e) { /* no hero yet */ }
+    return {
+      l,
+      cfg: listingConfig.fromListing(l),
+      previewUrl: paths.previewPath(l),
+      liveUrl: paths.livePath(l),
+      thumb,
+    };
+  });
+  res.render('dashboard', {
+    title: t('dashboard.title'),
+    navActive: 'dashboard',
+    items,
+    liveCount: rows.filter(l => l.status === 'published').length,
+  });
+}));
+
+router.get('/listings/new', (req, res) => {
+  res.render('listing-new', {
+    title: t('newListing.title'),
+    navActive: 'dashboard',
+    error: null,
+    form: {},
+    urlPrefix: config.publicUrl.replace(/^https?:\/\//, '') + '/',
+  });
+});
+
+const zipUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: config.maxZipBytes, files: 1 } });
+
+// Optional ZIP: validated BEFORE the listing exists (a broken ZIP never leaves an empty listing),
+// and its config.json fills in town / street when the form left them empty.
+router.post('/listings', zipUpload.single('zip'), wrap(async (req, res, next) => {
+  let settlement = req.body.settlement;
+  let street = req.body.street;
+  try {
+    if (req.file) {
+      const z = zipImport.readZip(req.file.buffer);
+      const loc = zipImport.locationFromConfig(z.configInput);
+      if (!settlement && loc.settlement) settlement = loc.settlement.slug;
+      if (!String(street || '').trim() && loc.street) street = loc.street;
+    }
+    const listing = await listings.create(req.user, settlement, street);
+    let imported = null;
+    if (req.file) imported = await zipImport.importZip(listing, req.file.buffer);
+    await build.buildPreview(listing.id);
+    if (imported) {
+      req.session.flash = {
+        type: 'ok',
+        text: t('newListing.zipImported', { n: imported.imported.length }) +
+          (imported.skipped.length ? ' ' + t('editor.zipSkipped', { files: imported.skipped.join(', ') }) : ''),
+      };
+    }
+    auth.saveAndRedirect(req, res, next, P + '/listings/' + listing.id + '/edit' + (imported ? '#slots' : ''));
+  } catch (e) {
+    if (!e.userKey) throw e;
+    res.status(400).render('listing-new', {
+      title: t('newListing.title'),
+      navActive: 'dashboard',
+      error: t(e.userKey, e.vars),
+      form: { settlement: req.body.settlement, settlementName: req.body.settlementName, street: req.body.street },
+      urlPrefix: config.publicUrl.replace(/^https?:\/\//, '') + '/',
+    });
+  }
+}));
+
+router.get('/listings/:id/edit', wrap(async (req, res, next) => {
+  const listing = await listings.getForUser(req.params.id, req.user);
+  if (!listing) return next();
+  const owner = listing.user_id === req.user.id ? req.user : await knex('users').where({ id: listing.user_id }).first();
+  res.render('listing-edit', {
+    title: listing.street_name + ' · ' + listing.settlement_name,
+    navActive: 'dashboard',
+    listing,
+    owner,
+    boot: {
+      id: listing.id,
+      status: listing.status,
+      apiBase: P + '/api/listings/' + listing.id,
+      previewUrl: paths.previewPath(listing),
+      liveUrl: paths.livePath(listing),
+      config: listingConfig.fromListing(listing),
+      images: await listings.imageState(listing),
+      ownerHasPhone: !!owner.phone,
+      liveCount: await listings.liveCount(owner.id),
+      listingLimit: owner.listing_limit,
+      limits: {
+        slotIds: listingConfig.SLOT_IDS,
+        icons: listingConfig.NEIGHBORHOOD_ICONS,
+        maxStats: listingConfig.MAX_STATS,
+        maxFacts: listingConfig.MAX_FACTS,
+        maxItems: listingConfig.MAX_NEIGHBORHOOD_ITEMS,
+        maxPins: listingConfig.MAX_PINS,
+        maxUploadMb: Math.round(config.maxUploadBytes / 1048576),
+      },
+      iconSvgs: Object.fromEntries(listingConfig.NEIGHBORHOOD_ICONS.map(n => [n, icons.svg(n)])),
+      uiIcons: Object.fromEntries(['image', 'pin', 'grid', 'phone', 'code', 'eye', 'external', 'save', 'rocket']
+        .map(n => [n, require('../ui-icons').icon(n)])),
+      strings: clientStrings('editor.'),
+    },
+  });
+}));
+
+router.get('/listings/:id/config.json', wrap(async (req, res, next) => {
+  const listing = await listings.getForUser(req.params.id, req.user);
+  if (!listing) return next();
+  res.setHeader('Content-Disposition', 'attachment; filename="config-' + listing.listing_slug + '.json"');
+  res.type('application/json').send(JSON.stringify(listingConfig.fromListing(listing), null, 2));
+}));
+
+// ---- profile ---------------------------------------------------------------------------------
+
+router.get('/profile', (req, res) => {
+  res.render('profile', { title: t('profile.title'), navActive: 'profile', error: null, photoUrl: photoUrl(req.user) });
+});
+
+function photoUrl(u) {
+  return u.photo_file ? P + '/profile/photo?v=' + encodeURIComponent(u.updated_at || '') : null;
+}
+
+router.get('/profile/photo', (req, res, next) => {
+  if (!req.user.photo_file) return next();
+  res.sendFile(images.agentPhotoPath(req.user.id), { headers: { 'Cache-Control': 'private, max-age=86400' } });
+});
+
+router.post('/profile', upload.single('photo'), wrap(async (req, res, next) => {
+  const fields = {
+    full_name: clip(req.body.full_name, 150),
+    agency_name: clip(req.body.agency_name, 150),
+    phone: clip(req.body.phone, 50),
+    ui_theme: req.body.ui_theme === 'dark' ? 'dark' : 'light',
+    updated_at: now(),
+  };
+  // Only these end up on the public pages; a theme-only change must not rebuild anything.
+  let pageChanged = fields.full_name !== req.user.full_name ||
+    fields.agency_name !== (req.user.agency_name || '') ||
+    fields.phone !== (req.user.phone || '');
+  if (!fields.full_name) {
+    return res.status(400).render('profile', { title: t('profile.title'), navActive: 'profile', error: t('register.badName'), photoUrl: photoUrl(req.user) });
+  }
+  if (req.file) {
+    try {
+      fields.photo_file = await images.saveAgentPhoto(req.user.id, req.file.buffer);
+      pageChanged = true;
+    } catch (e) {
+      if (!e.userKey) throw e;
+      return res.status(400).render('profile', { title: t('profile.title'), navActive: 'profile', error: t(e.userKey), photoUrl: photoUrl(req.user) });
+    }
+  } else if (req.body.remove_photo && req.user.photo_file) {
+    fields.photo_file = null;
+    pageChanged = true;
+    await require('fs').promises.rm(images.agentPhotoPath(req.user.id), { force: true });
+  }
+  await knex('users').where({ id: req.user.id }).update(fields);
+
+  // Name / phone / photo are baked into every page: rebuild them in the background.
+  const own = pageChanged ? await knex('listings').where({ user_id: req.user.id }).select('id', 'status') : [];
+  (async () => {
+    for (const l of own) {
+      try {
+        if (l.status === 'published') await build.publish(l.id);
+        else await build.buildPreview(l.id);
+      } catch (e) { console.error('[profile] rebuild failed for listing', l.id, e.message); }
+    }
+  })();
+
+  flash(req, 'ok', own.length ? 'profile.savedRebuilding' : 'profile.saved');
+  auth.saveAndRedirect(req, res, next, P + '/profile');
+}));
+
+module.exports = router;
