@@ -7,6 +7,7 @@ const { t } = require('../i18n');
 const auth = require('../auth');
 const build = require('../build');
 const paths = require('../paths');
+const landing = require('../landing');
 
 const router = express.Router();
 const P = config.portalPath + '/admin';
@@ -111,6 +112,8 @@ router.post('/agents', wrap(async (req, res, next) => {
     created_at: ts,
     updated_at: ts,
   }));
+  await require('../agents').ensureSlug(await knex('users').where({ email: values.email }).first());
+  landing.rebuild().catch(e => console.error('[admin] landing rebuild failed', e.message)); // their (empty) agent page
   flash(req, 'ok', 'admin.agentCreated', { name: values.full_name, email: values.email });
   auth.saveAndRedirect(req, res, next, P);
 }));
@@ -140,7 +143,8 @@ router.post('/agents/:id', wrap(async (req, res, next) => {
         else await build.buildPreview(l.id);
       } catch (e) { console.error('[admin] rebuild failed for listing', l.id, e.message); }
     }
-  })();
+    if (pageChanged) await landing.rebuild(); // agent page + landing show name / agency / phone too
+  })().catch(e => console.error('[admin] landing rebuild failed', e.message));
 
   flash(req, 'ok', own.length ? 'admin.agentSavedRebuilding' : 'admin.agentSaved', { name: values.full_name });
   auth.saveAndRedirect(req, res, next, P);
@@ -154,6 +158,7 @@ router.post('/agents/:id/status', wrap(async (req, res, next) => {
   } else {
     await knex('users').where({ id }).whereNot({ role: 'superadmin' }).update({ status, updated_at: now() });
     // Sessions of a suspended agent die on their next request (loadUser checks status).
+    await landing.rebuild(); // the landing page lists active agents only
     flash(req, 'ok', 'admin.statusChanged');
   }
   auth.saveAndRedirect(req, res, next, P);

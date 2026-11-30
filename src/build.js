@@ -249,7 +249,7 @@ async function loadListing(id) {
 async function ensurePlaceholder(listing) {
   const file = path.join(paths.liveDir(listing), 'index.html');
   if (!(await exists(file))) await writeAtomic(file, PLACEHOLDER_HTML);
-  // The town folder gets a tiny redirect to the landing page instead of a directory listing.
+  // The town folder (/<agent>/<town>/) gets a tiny redirect up to the agent page instead of a directory listing.
   const townIndex = path.join(paths.settlementDir(listing), 'index.html');
   if (!(await exists(townIndex))) {
     await writeAtomic(townIndex, '<!DOCTYPE html><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=../"><link rel="canonical" href="../">\n');

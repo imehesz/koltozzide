@@ -3,7 +3,7 @@
   <div>
     <p class="crumbs"><a href="<%= portalPath %>/"><%= t('nav.listings') %></a> /</p>
     <h1><%= listing.street_name %> <span class="muted">· <%= listing.settlement_name %></span></h1>
-    <p class="url small"><%= basePath %>/<%= listing.settlement_slug %>/<%= listing.listing_slug %>/</p>
+    <p class="url small"><%= basePath %>/<%= listing.agent_slug %>/<%= listing.settlement_slug %>/<%= listing.listing_slug %>/</p>
     <% if (owner.id !== me.id) { %><p class="flash warn"><%= t('editor.editingAs', { name: owner.full_name }) %></p><% } %>
   </div>
 </div>

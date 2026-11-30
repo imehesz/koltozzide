@@ -62,6 +62,16 @@ h2{font-family:"Cormorant Garamond",serif;font-weight:500;font-size:clamp(32px,3
 .card h3{font-family:"Cormorant Garamond",serif;font-weight:500;font-size:26px;line-height:1.1;margin:6px 0 12px}
 .card ul{list-style:none;margin:0;padding:12px 0 0;border-top:1px solid var(--line);display:flex;flex-wrap:wrap;gap:6px 16px;font-size:13px;color:var(--mut)}
 .card ul b{color:var(--ink);font-weight:500}
+/* agent cards */
+.agent-card{background:var(--card);border:1px solid var(--line);border-radius:22px;padding:22px;display:flex;align-items:center;gap:18px;transition:transform .2s,box-shadow .2s}
+.agent-card:hover{transform:translateY(-3px);box-shadow:0 14px 34px rgba(35,29,24,.12)}
+.avatar{width:88px;height:88px;flex:none;border-radius:50%;overflow:hidden;background:var(--line);display:grid;place-items:center}
+.avatar img{width:100%;height:100%;object-fit:cover;display:block}
+.avatar span{font-family:"Cormorant Garamond",serif;font-size:42px;color:var(--bronze)}
+.agent-body{display:grid;gap:2px}
+.agent-card h3{font-family:"Cormorant Garamond",serif;font-weight:500;font-size:26px;line-height:1.1;margin:0}
+.agency{font-size:14px;color:var(--mut)}
+.count{font-size:13px;color:var(--bronze);margin-top:6px}
 .empty{background:var(--card);border:1px dashed var(--line);border-radius:22px;padding:32px;text-align:center;color:var(--mut);display:grid;justify-items:center;gap:8px}
 .empty img{width:140px;height:140px;object-fit:contain}
 
@@ -113,7 +123,7 @@ footer{padding:36px 0 44px;font-size:13px;color:var(--mut)}
     <h1>{{t:landing.headline}}</h1>
     <p class="sub">{{t:landing.sub}}</p>
     <div class="ctas">
-      <a class="pill" href="#ingatlanok">{{t:landing.browseCta}}</a>
+      <a class="pill" href="#ugynokok">{{t:landing.browseCta}}</a>
       <a class="ghost" href="{{page.portalUrl}}">{{t:landing.agentsCta}} →</a>
     </div>
   </div>
@@ -126,10 +136,10 @@ footer{padding:36px 0 44px;font-size:13px;color:var(--mut)}
     <div class="point"><img src="{{page.assets}}/icon-contact.webp" alt="" width="120" height="120" loading="lazy"><b>{{t:landing.point3Title}}</b><span>{{t:landing.point3Text}}</span></div>
   </section>
 
-  <section id="ingatlanok">
-    <h2>{{t:landing.listingsTitle}}</h2>
-    <!--IF:hasListings--><div class="grid">{{{html.cards}}}</div><!--ENDIF:hasListings-->
-    <!--IF:noListings--><div class="empty"><img src="{{page.assets}}/icon-slider.webp" alt="" width="140" height="140" loading="lazy">{{t:landing.noListings}}</div><!--ENDIF:noListings-->
+  <section id="ugynokok">
+    <h2>{{t:landing.agentsListTitle}}</h2>
+    <!--IF:hasAgents--><div class="grid">{{{html.agents}}}</div><!--ENDIF:hasAgents-->
+    <!--IF:noAgents--><div class="empty"><img src="{{page.assets}}/icon-slider.webp" alt="" width="140" height="140" loading="lazy">{{t:landing.noAgents}}</div><!--ENDIF:noAgents-->
   </section>
 
   <section class="agents">

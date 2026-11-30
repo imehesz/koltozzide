@@ -71,6 +71,7 @@ router.post('/register', wrap(async (req, res) => {
     created_at: ts,
     updated_at: ts,
   }));
+  await require('../agents').ensureSlug(await knex('users').where({ email: form.email }).first());
   res.render('register-done', { title: t('register.doneTitle') });
 }));
 
@@ -102,15 +103,20 @@ router.get('/', wrap(async (req, res) => {
   });
 }));
 
-router.get('/listings/new', (req, res) => {
+// "koltozzide.hu/mehesz-imre/": the start of the agent's listing URLs, shown in the new-listing form.
+async function urlPrefix(user) {
+  return config.publicUrl.replace(/^https?:\/\//, '') + '/' + (await require('../agents').ensureSlug(user)) + '/';
+}
+
+router.get('/listings/new', wrap(async (req, res) => {
   res.render('listing-new', {
     title: t('newListing.title'),
     navActive: 'dashboard',
     error: null,
     form: {},
-    urlPrefix: config.publicUrl.replace(/^https?:\/\//, '') + '/',
+    urlPrefix: await urlPrefix(req.user),
   });
-});
+}));
 
 const zipUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: config.maxZipBytes, files: 1 } });
 
@@ -145,7 +151,7 @@ router.post('/listings', zipUpload.single('zip'), wrap(async (req, res, next) =>
       navActive: 'dashboard',
       error: t(e.userKey, e.vars),
       form: { settlement: req.body.settlement, settlementName: req.body.settlementName, street: req.body.street },
-      urlPrefix: config.publicUrl.replace(/^https?:\/\//, '') + '/',
+      urlPrefix: await urlPrefix(req.user),
     });
   }
 }));
@@ -248,7 +254,9 @@ router.post('/profile', upload.single('photo'), wrap(async (req, res, next) => {
         else await build.buildPreview(l.id);
       } catch (e) { console.error('[profile] rebuild failed for listing', l.id, e.message); }
     }
-  })();
+    // name / agency / phone / photo are on the agent page + landing page too
+    if (pageChanged) await require('../landing').rebuild();
+  })().catch(e => console.error('[profile] agent page rebuild failed', e.message));
 
   flash(req, 'ok', own.length ? 'profile.savedRebuilding' : 'profile.saved');
   auth.saveAndRedirect(req, res, next, P + '/profile');

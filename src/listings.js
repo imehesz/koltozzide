@@ -25,10 +25,12 @@ async function create(user, settlementSlug, streetInput) {
   const street = cleanStreetName(streetInput);
   if (!street) { const e = new Error('street'); e.userKey = 'newListing.badStreet'; throw e; }
 
+  const agentSlug = await require('./agents').ensureSlug(user);
   const ts = now();
   const ctx = { settlementSlug: settlement.slug, settlementName: settlement.name, streetName: street, listingSlug: '' };
   const inserted = await knex('listings').insert({
     user_id: user.id,
+    agent_slug: agentSlug, // frozen with the listing's URL, even if the agent is renamed later
     settlement_slug: settlement.slug,
     settlement_name: settlement.name,
     street_name: street,

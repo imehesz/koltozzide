@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="hu">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!--IF:demo--><meta name="robots" content="noindex, nofollow"><!--ENDIF:demo-->
+<title>{{agent.name}} · koltozzide.hu</title>
+<meta name="description" content="{{agent.name}} · {{agent.agency}} · koltozzide.hu">
+<link rel="canonical" href="{{page.canonicalUrl}}">
+<meta property="og:title" content="{{agent.name}} · koltozzide.hu">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;1,400&family=Inter:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#f3ebe0;--ink:#231d18;--mut:#6f6255;--bronze:#a2744a;--line:#e3d6c5;--card:#fbf7f1}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,system-ui,sans-serif;overflow-x:clip}
+a{color:inherit;text-decoration:none}
+img{max-width:100%}
+.wrap{max-width:1200px;margin:0 auto;padding:0 max(5vw,16px)}
+h1,h2,h3{overflow-wrap:break-word;hyphens:auto}
+
+nav{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:22px max(5vw,16px)}
+.logo{display:flex;align-items:center;gap:10px;font-family:"Cormorant Garamond",serif;font-size:28px;line-height:1}
+.logo svg{width:34px;height:34px;flex:none;fill:none;stroke:var(--bronze);stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.logo small{display:block;font:500 10.5px Inter,sans-serif;color:var(--bronze);margin-top:4px;letter-spacing:.06em}
+.pill{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:11px 20px;border-radius:99px;background:var(--ink);color:#f3ebe0;font-size:14px;font-weight:500;white-space:nowrap}
+.pill:hover{background:var(--bronze)}
+.pill.bronze{background:var(--bronze)}
+.pill.bronze:hover{background:var(--ink)}
+
+/* agent header */
+.who{display:flex;align-items:center;gap:clamp(20px,3vw,36px);margin:clamp(20px,4vw,48px) 0 clamp(40px,6vw,72px)}
+.avatar{width:clamp(110px,14vw,160px);height:clamp(110px,14vw,160px);flex:none;border-radius:50%;overflow:hidden;background:var(--line);display:grid;place-items:center;border:4px solid var(--card);box-shadow:0 10px 30px rgba(35,29,24,.12)}
+.avatar img{width:100%;height:100%;object-fit:cover;display:block}
+.avatar span{font-family:"Cormorant Garamond",serif;font-size:64px;color:var(--bronze)}
+.lab{display:flex;align-items:center;gap:12px;color:var(--bronze);font-size:14px;margin-bottom:8px}
+.lab::before{content:"";width:34px;height:1px;background:var(--bronze);flex:none}
+h1{font-family:"Cormorant Garamond",serif;font-weight:500;font-size:clamp(38px,5vw,68px);line-height:1.02;letter-spacing:-.015em;margin:0}
+.agency{font-size:17px;color:var(--mut);margin:8px 0 0}
+.who .pill{margin-top:18px}
+
+h2{font-family:"Cormorant Garamond",serif;font-weight:500;font-size:clamp(32px,3.6vw,48px);line-height:1;margin:0 0 28px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(300px,100%),1fr));gap:22px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:22px;overflow:hidden;display:flex;flex-direction:column;transition:transform .2s,box-shadow .2s}
+.card:hover{transform:translateY(-3px);box-shadow:0 14px 34px rgba(35,29,24,.12)}
+.ph{aspect-ratio:3/2;background:var(--line)}
+.ph img{width:100%;height:100%;object-fit:cover;display:block}
+.body{padding:18px 20px 22px}
+.where{font-size:13px;color:var(--bronze)}
+.card h3{font-family:"Cormorant Garamond",serif;font-weight:500;font-size:26px;line-height:1.1;margin:6px 0 12px}
+.card ul{list-style:none;margin:0;padding:12px 0 0;border-top:1px solid var(--line);display:flex;flex-wrap:wrap;gap:6px 16px;font-size:13px;color:var(--mut)}
+.card ul b{color:var(--ink);font-weight:500}
+.empty{background:var(--card);border:1px dashed var(--line);border-radius:22px;padding:32px;text-align:center;color:var(--mut);display:grid;justify-items:center;gap:8px}
+.empty img{width:140px;height:140px;object-fit:contain}
+footer{padding:56px 0 44px;font-size:13px;color:var(--mut);display:flex;flex-wrap:wrap;justify-content:space-between;gap:12px}
+footer a{text-decoration:underline;text-underline-offset:4px}
+
+@media(max-width:620px){
+ .who{flex-direction:column;align-items:flex-start}
+ .who .pill{width:100%}
+}
+@media(max-width:420px){.logo small{display:none}.logo{font-size:22px}.logo svg{width:28px;height:28px}nav .pill{padding:10px 16px}}
+</style>
+</head>
+<body>
+<nav>
+  <a class="logo" href="{{page.home}}"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M4 15L16 5l12 10"/><path d="M7 13v13h18V13"/><path d="M13 26v-7h6v7"/><path d="M21 8V5h3v5.5"/></svg><span>koltozzide.hu<small>{{t:landing.tagline}}</small></span></a>
+  <a class="pill" href="{{page.portalUrl}}">{{t:landing.agentLogin}}</a>
+</nav>
+
+<div class="wrap">
+  <header class="who">
+    <div class="avatar">{{{html.avatar}}}</div>
+    <div>
+      <span class="lab">{{t:agentPage.eyebrow}}</span>
+      <h1>{{agent.name}}</h1>
+      <!--IF:hasAgency--><p class="agency">{{agent.agency}}</p><!--ENDIF:hasAgency-->
+      <!--IF:hasPhone--><a class="pill bronze" href="tel:{{agent.phoneTel}}">{{t:agentPage.callNow}}: {{agent.phone}}</a><!--ENDIF:hasPhone-->
+    </div>
+  </header>
+
+  <section>
+    <h2>{{t:agentPage.listingsTitle}}</h2>
+    <!--IF:hasListings--><div class="grid">{{{html.cards}}}</div><!--ENDIF:hasListings-->
+    <!--IF:noListings--><div class="empty"><img src="{{page.assets}}/icon-slider.webp" alt="" width="140" height="140" loading="lazy">{{t:agentPage.noListings}}</div><!--ENDIF:noListings-->
+  </section>
+
+  <footer><span>© {{page.year}} koltozzide.hu · {{t:page.rights}}</span><a href="{{page.home}}">{{t:agentPage.allAgents}} →</a></footer>
+</div>
+</body>
+</html>
