@@ -1,0 +1,107 @@
+/* Editing affordances inside the listing editor's iframe (the real listing template). Editor only. */
+.kid-editing{scroll-behavior:smooth}
+/* the template's display:grid/flex rules (.iform, .callbox …) would otherwise beat the hidden attribute */
+.kid-editing [hidden]{display:none!important}
+.kid-editing .totop{display:none}
+.kid-editing #slider-hint{visibility:visible!important}
+
+/* ---- editable text ---- */
+.kid-edit{cursor:text;border-radius:6px;transition:outline-color .15s,background .15s;outline:1px dashed transparent;outline-offset:4px}
+.kid-edit:hover{outline-color:rgba(162,116,74,.65)}
+.kid-edit:focus{outline:2px solid #a2744a;background:rgba(255,252,247,.55)}
+.kid-edit:empty{min-width:3em;min-height:1em}
+.kid-edit:empty::before{content:attr(data-ph);color:#a3917e;font-style:italic;opacity:.85;pointer-events:none}
+span.kid-edit:empty,b.kid-edit:empty{display:inline-block}
+.hero .float{min-width:220px}
+
+/* ---- buttons drawn on the page ---- */
+.kid-btn{display:inline-flex;align-items:center;gap:6px;min-height:36px;padding:7px 14px;border-radius:99px;border:0;background:rgba(35,29,24,.84);color:#fbf7f1;font:500 13px/1.2 Inter,system-ui,sans-serif;cursor:pointer;white-space:nowrap;box-shadow:0 4px 14px rgba(35,29,24,.22)}
+.kid-btn:hover{background:#a2744a}
+.kid-btn.kid-icon{width:36px;padding:0;justify-content:center;font-size:20px}
+.kid-btn.kid-primary{background:#231d18}
+.kid-btn.kid-danger{background:#fff;color:#9b2f24;border:1px solid #efc9c2;box-shadow:none}
+.kid-btn.kid-danger:hover{background:#fbeae7}
+
+.kid-add{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:44px;padding:10px 16px;border-radius:14px;border:2px dashed #cdb89f;background:rgba(251,247,241,.5);color:#a2744a;font:500 14px Inter,system-ui,sans-serif;cursor:pointer;text-align:center}
+.kid-add:hover{border-color:#a2744a;background:#fbf7f1}
+.kid-add b{font-size:20px;line-height:1}
+
+/* list items get a small × */
+.kid-item{position:relative}
+.kid-x{position:absolute;top:-9px;right:-9px;z-index:4;width:26px;height:26px;border-radius:50%;border:1px solid #e3d6c5;background:#fff;color:#9b2f24;font:16px/1 Inter,sans-serif;cursor:pointer;display:grid;place-items:center;padding:0;opacity:0;transition:opacity .15s;box-shadow:0 2px 6px rgba(35,29,24,.15)}
+.kid-item:hover>.kid-x,.kid-item:focus-within>.kid-x{opacity:1}
+@media(hover:none){.kid-x{opacity:1}}
+
+/* ---- photos ---- */
+.kid-phototools{position:absolute;top:14px;right:14px;z-index:6;display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+/* .pic is its own stacking context under the nav + the floating note: keep its buttons clear of both */
+.pic .kid-phototools{top:96px;right:max(5vw,16px)}
+.ba .kid-phototools{top:auto;bottom:16px}
+.ba .kid-phototools.kid-left{left:16px;right:auto;justify-content:flex-start}
+.ba .kid-phototools.kid-right{right:16px}
+.kid-phbadge{position:absolute;top:14px;left:14px;z-index:5;padding:5px 12px;border-radius:99px;background:#fff6df;color:#8a5a12;border:1px solid #ecd6a8;font:600 12px/1.3 Inter,sans-serif;pointer-events:none}
+.pic .kid-phbadge{top:146px;left:auto;right:max(5vw,16px)}
+.ba .kid-phbadge.kid-bottom{top:auto;bottom:64px;left:50%;transform:translateX(-50%);white-space:nowrap}
+.kid-ph img,.kid-ph-before .bef,.kid-ph-after .aft{filter:grayscale(.3) opacity(.78)}
+.kid-over{outline:3px dashed #a2744a!important;outline-offset:-3px}
+.kid-busy{position:relative}
+.kid-busy::after{content:"";position:absolute;inset:0;z-index:8;background:rgba(251,247,241,.6) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='44' height='44' viewBox='0 0 44 44'%3E%3Ccircle cx='22' cy='22' r='18' fill='none' stroke='%23a2744a' stroke-width='4' stroke-dasharray='80 40'%3E%3CanimateTransform attributeName='transform' type='rotate' from='0 22 22' to='360 22 22' dur='.9s' repeatCount='indefinite'/%3E%3C/circle%3E%3C/svg%3E") center no-repeat}
+.ba .tag{z-index:5}
+
+/* ---- sections that can be switched off ---- */
+.kid-section>.kid-chip{display:flex;width:max-content;max-width:100%;margin:14px auto}
+.kid-off>*:not(.kid-chip){opacity:.32;filter:grayscale(1)}
+.kid-switch{align-items:center;gap:10px;padding:7px 14px 7px 8px;border-radius:99px;background:#fff;border:1px solid #e3d6c5;font:500 13px Inter,sans-serif;color:#231d18;cursor:pointer;box-shadow:0 2px 10px rgba(35,29,24,.08)}
+.kid-switch input{position:absolute;opacity:0;width:1px;height:1px}
+.kid-knob{position:relative;width:38px;height:22px;border-radius:99px;background:#d8cbb9;transition:background .15s;flex:none}
+.kid-knob::after{content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:#fff;transition:transform .15s}
+.kid-switch input:checked+.kid-knob{background:#3f6b3a}
+.kid-switch input:checked+.kid-knob::after{transform:translateX(16px)}
+.kid-switch input:focus-visible+.kid-knob{outline:2px solid #a2744a;outline-offset:2px}
+
+/* ---- stats ---- */
+.stats .kid-add-stat{min-height:76px;border-radius:18px}
+
+/* ---- neighborhood ---- */
+.kid-iconbtn{grid-row:span 2;width:44px;height:44px;margin:-3px;padding:3px;border:0;border-radius:10px;background:none;cursor:pointer}
+.kid-iconbtn:hover{background:rgba(162,116,74,.12)}
+.kid-iconbtn svg{width:38px;height:38px;fill:none;stroke:#a2744a;stroke-width:1.3;stroke-linecap:round;stroke-linejoin:round}
+.aicons .kid-add-li{display:block}
+.aicons .kid-add{width:100%}
+.kid-icongrid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px;margin-top:8px}
+.kid-icongrid button{display:grid;justify-items:center;gap:2px;padding:6px 2px;border:1px solid transparent;border-radius:10px;background:none;cursor:pointer;font:11px Inter,sans-serif;color:#6f6255}
+.kid-icongrid button:hover,.kid-icongrid button.on{border-color:#a2744a;background:#fbf7f1}
+.kid-icongrid svg{width:30px;height:30px;fill:none;stroke:#a2744a;stroke-width:1.3;stroke-linecap:round;stroke-linejoin:round}
+
+/* ---- rooms ---- */
+.rooms.kid-empty .rleft,.rooms.kid-empty .ba,.rooms.kid-empty .hint{display:none}
+.kid-rooms-empty{grid-column:1/-1;display:grid;justify-items:center;gap:12px;padding:40px 20px;border:2px dashed #cdb89f;border-radius:22px;color:#6f6255;text-align:center}
+.track .kid-add-room{flex:0 0 calc((100% - 24px)/2.6);aspect-ratio:4/3;align-self:flex-start;border-radius:14px;text-align:center;justify-content:center}
+.rfacts .kid-add-fact{min-height:40px;align-self:start}
+.kid-room-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:18px}
+.ba{min-height:420px}
+
+/* ---- floor plans ---- */
+.kid-plans>.kid-add-plan{margin-top:18px}
+.kid-plans .fp+.kid-add-plan{margin-top:32px}
+.plan-box{cursor:crosshair}
+.plan-box.kid-ph{cursor:default}
+.kid-editing .pin{cursor:grab;touch-action:none}
+.kid-hint{color:#a2744a!important}
+
+/* ---- contact ---- */
+.kid-contact-bar{max-width:1280px;margin:0 auto 14px;display:flex;align-items:center;flex-wrap:wrap;gap:10px 16px;font:14px Inter,sans-serif;color:#6f6255}
+.kid-seg{display:inline-flex;padding:3px;border-radius:99px;background:#fff;border:1px solid #e3d6c5}
+.kid-seg button{min-height:36px;padding:6px 16px;border:0;border-radius:99px;background:none;font:500 13px Inter,sans-serif;color:#231d18;cursor:pointer}
+.kid-seg button.on{background:#231d18;color:#fbf7f1}
+.kid-check{display:inline-flex;align-items:center;gap:6px;cursor:pointer}
+.kid-warn{padding:5px 12px;border-radius:99px;background:#fbf1de;border:1px solid #ecd6a8;color:#8a5a12;font-size:13px}
+.kid-from-profile{margin-left:auto;align-self:flex-start;font-size:12.5px;color:#a2744a!important;text-decoration:underline!important;white-space:nowrap}
+.kid-editing .iform{opacity:.85}
+
+/* ---- popover ---- */
+.kid-pop{position:absolute;z-index:100;width:300px;max-width:calc(100vw - 16px);padding:14px;border-radius:16px;background:#fff;border:1px solid #e3d6c5;box-shadow:0 16px 40px rgba(35,29,24,.22);font:14px/1.4 Inter,system-ui,sans-serif;color:#231d18;display:grid;gap:10px}
+.kid-fld{display:grid;gap:4px;font-size:12.5px;color:#6f6255}
+.kid-fld input,.kid-fld select{width:100%;min-height:40px;padding:8px 10px;border-radius:10px;border:1px solid #e3d6c5;background:#fbf7f1;color:#231d18;font:15px Inter,sans-serif}
+.kid-fld input:focus,.kid-fld select:focus{outline:2px solid #a2744a;border-color:transparent}
+.kid-pop-actions{display:flex;justify-content:space-between;gap:8px}

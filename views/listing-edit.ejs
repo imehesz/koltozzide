@@ -1,15 +1,31 @@
-<%- include('partials/head', { bodyClass: 'editor-page' }) %>
-<div class="pagehead">
-  <div>
-    <p class="crumbs"><a href="<%= portalPath %>/"><%= t('nav.listings') %></a> /</p>
-    <h1><%= listing.street_name %> <span class="muted">· <%= listing.settlement_name %></span></h1>
-    <p class="url small"><%= basePath %>/<%= listing.agent_slug %>/<%= listing.settlement_slug %>/<%= listing.listing_slug %>/</p>
-    <% if (owner.id !== me.id) { %><p class="flash warn"><%= t('editor.editingAs', { name: owner.full_name }) %></p><% } %>
+<!DOCTYPE html>
+<html lang="hu" data-theme="<%= me && me.ui_theme === 'dark' ? 'dark' : 'light' %>">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title><%= title %> · <%= t('portal.name') %></title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="<%= assets %>/portal.css?v=<%= v %>">
+<link rel="stylesheet" href="<%= assets %>/editor.css?v=<%= v %>">
+</head>
+<body class="ed-body">
+<header class="ed-bar" id="ed-bar">
+  <a class="ed-back" href="<%= portalPath %>/" title="<%= t('nav.listings') %>">←<span class="sr"><%= t('nav.listings') %></span></a>
+  <div class="ed-title">
+    <b><%= listing.street_name %></b>
+    <small><%= listing.settlement_name %> · <span class="url"><%= basePath %>/<%= listing.agent_slug %>/<%= listing.settlement_slug %>/<%= listing.listing_slug %>/</span></small>
+    <% if (owner.id !== me.id) { %><small class="ed-as"><%= t('editor.editingAs', { name: owner.full_name }) %></small><% } %>
   </div>
+  <div class="ed-tools" id="ed-tools"></div>
+</header>
+<div class="ed-stage" id="ed-stage">
+  <iframe id="ed-frame" title="<%= t('editor.canvasTitle') %>"></iframe>
 </div>
-
-<div id="editor" class="editor" aria-live="polite"></div>
-
+<div class="ed-toast" id="ed-toast" role="status" aria-live="polite"></div>
 <script>window.KID_EDITOR = <%- JSON.stringify(boot).replace(/</g, '\\u003c') %>;</script>
 <script src="<%= assets %>/editor.js?v=<%= v %>"></script>
-<%- include('partials/foot') %>
+</body>
+</html>

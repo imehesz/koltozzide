@@ -1,34 +1,42 @@
 /*
- * Listing editor. One state object (the listing's config.json) rendered into tabs.
- * Inputs carry data-k="path.to.field"; one delegated listener writes them back into state.
- * Images upload immediately; text changes are saved with "Save & build preview".
+ * Inline listing editor.
+ *
+ * The page in the iframe is the REAL listing template (GET .../canvas), rendered with every section
+ * present. This script (running in the portal page, same origin) owns the listing's config.json in
+ * `cfg`, and edits the iframe document in place:
+ *   - text elements become contenteditable and write straight into cfg (no re-render while typing)
+ *   - lists (stats, neighborhood, rooms, facts, floor plans, pins) are re-rendered from cfg on
+ *     structural changes (add / remove / upload / toggle)
+ *   - photos the agent hasn't uploaded show placeholder images (never published)
+ * Changes autosave (POST /config, which also rebuilds the minta/ preview).
  * Agent text only ever reaches the DOM through textContent / value / attributes.
  */
 (function () {
   'use strict';
   var B = window.KID_EDITOR;
-  var S = function (k, vars) {
+  function S(k, vars) {
     var s = B.strings['editor.' + k];
     if (s === undefined) return k;
     if (vars) s = s.replace(/\{(\w+)\}/g, function (m, v) { return vars[v] === undefined ? m : vars[v]; });
     return s;
-  };
+  }
 
-  var state = B.config;
-  var imagesState = B.images;
+  var cfg = B.config;
+  var imgs = B.images;
   var status = B.status;
   var liveCount = B.liveCount;
-  var warnings = null;
-  var dirty = false;
-  var previewStale = false;
-  var busy = false;
-  var tab = (location.hash || '').replace('#', '') || 'general';
-  var openSlots = {};
-  state.slots.forEach(function (s) { if (s.enabled) openSlots[s.id] = false; });
+  var warnings = [];
+  var curRoom = null;         // slot id of the room shown in the carousel
+  var doc = null;             // the iframe's document
+  var frame = document.getElementById('ed-frame');
+  var stage = document.getElementById('ed-stage');
+  var tools = document.getElementById('ed-tools');
+  var toastEl = document.getElementById('ed-toast');
 
-  // ---- tiny DOM helpers ----------------------------------------------------------------------
-  function h(tag, attrs) {
-    var e = document.createElement(tag);
+  // ---- helpers ------------------------------------------------------------------------------
+  /** Element factory for either document (parent toolbar or iframe canvas). */
+  function mk(d, tag, attrs) {
+    var e = d.createElement(tag);
     if (attrs) Object.keys(attrs).forEach(function (k) {
       var v = attrs[k];
       if (v === null || v === undefined || v === false) return;
@@ -40,42 +48,39 @@
       else if (k === 'html') e.innerHTML = v; // trusted, server-built SVG only
       else e.setAttribute(k, v === true ? '' : v);
     });
-    for (var i = 2; i < arguments.length; i++) add(e, arguments[i]);
+    for (var i = 3; i < arguments.length; i++) addTo(e, arguments[i]);
     return e;
   }
-  function add(parent, c) {
+  function addTo(p, c) {
     if (c === null || c === undefined || c === false) return;
-    if (Array.isArray(c)) { c.forEach(function (x) { add(parent, x); }); return; }
-    parent.appendChild(typeof c === 'string' ? document.createTextNode(c) : c);
+    if (Array.isArray(c)) { c.forEach(function (x) { addTo(p, x); }); return; }
+    p.appendChild(typeof c === 'string' ? p.ownerDocument.createTextNode(c) : c);
   }
-  function get(path) {
-    return path.split('.').reduce(function (o, k) { return o == null ? undefined : o[k]; }, state);
-  }
-  function set(path, v) {
-    var keys = path.split('.'), o = state;
-    for (var i = 0; i < keys.length - 1; i++) o = o[keys[i]];
-    o[keys[keys.length - 1]] = v;
-  }
-  function field(label, input, hint) {
-    return h('label', { class: 'fld' }, label, input, hint ? h('small', { text: hint }) : null);
-  }
-  function text(path, opts) {
-    opts = opts || {};
-    return h('input', { type: 'text', 'data-k': path, value: get(path) || '', maxlength: opts.max || 200, placeholder: opts.ph || '' });
-  }
-  function area(path, opts) {
-    opts = opts || {};
-    return h('textarea', { 'data-k': path, rows: opts.rows || 4, maxlength: opts.max || 1200, placeholder: opts.ph || '' }, get(path) || '');
-  }
-  function toggle(path, label) {
-    return h('label', { class: 'switch' }, h('input', { type: 'checkbox', 'data-k': path, checked: !!get(path) }), h('span', { class: 'slider' }), h('span', { text: label }));
-  }
-  function slotNo(id) { return id.slice(4); }
-  // UI icon from the server-built set (trusted SVG markup, never agent text).
+  function h(tag, attrs) { return mk.apply(null, [document].concat([].slice.call(arguments))); }
+  function c(tag, attrs) { return mk.apply(null, [doc].concat([].slice.call(arguments))); }
+  function q(sel, root) { return (root || doc).querySelector(sel); }
   function ic(name) { return h('span', { class: 'ic-wrap', html: B.uiIcons[name] || '' }); }
-  var TAB_ICONS = { general: 'image', neighborhood: 'pin', slots: 'grid', contact: 'phone', advanced: 'code' };
+  function slotById(id) { return cfg.slots.filter(function (s) { return s.id === id; })[0]; }
+  function slotNo(id) { return parseInt(id.slice(4), 10); }
+  function rooms() { return cfg.slots.filter(function (s) { return s.enabled && s.type === 'photo'; }); }
+  function plans() { return cfg.slots.filter(function (s) { return s.enabled && s.type === 'floorplan'; }); }
+  function freeSlot() {
+    var off = cfg.slots.filter(function (s) { return !s.enabled; });
+    var clean = off.filter(function (s) { return !imgs[s.id + '_BEFORE'] && !imgs[s.id + '_AFTER']; });
+    return clean[0] || off[0] || null;
+  }
+  function blankSlot(s, type) {
+    s.type = type; s.title = ''; s.level = ''; s.description = ''; s.facts = []; s.pins = [];
+  }
 
-  // ---- API -------------------------------------------------------------------------------------
+  function toast(msg, kind) {
+    toastEl.textContent = msg;
+    toastEl.className = 'ed-toast show' + (kind ? ' ' + kind : '');
+    clearTimeout(toast.t);
+    toast.t = setTimeout(function () { toastEl.className = 'ed-toast'; }, kind === 'err' ? 8000 : 4000);
+  }
+
+  // ---- API ----------------------------------------------------------------------------------
   function api(method, path, body, isForm) {
     var opts = { method: method, credentials: 'same-origin', headers: { Accept: 'application/json' } };
     if (body !== undefined) {
@@ -90,463 +95,805 @@
     });
   }
 
-  // ---- root render ----------------------------------------------------------------------------
-  var root = document.getElementById('editor');
-  var TABS = ['general', 'neighborhood', 'slots', 'contact', 'advanced'];
+  // ---- autosave -----------------------------------------------------------------------------
+  // The client's cfg stays the source of truth while editing (the server's normalized copy is not
+  // applied back, or half-typed empty rows would vanish under the agent's cursor).
+  var saveState = 'saved';   // 'saved' | 'dirty' | 'saving' | 'error'
+  var saveTimer = null;
+  var inflight = null;
+  var again = false;
 
-  function render() {
-    var scrollY = window.scrollY;
-    root.textContent = '';
-    var nav = h('nav', { class: 'tabs', role: 'tablist' }, TABS.map(function (k) {
-      return h('button', {
-        type: 'button', role: 'tab', class: k === tab ? 'on' : '', 'aria-selected': k === tab ? 'true' : 'false',
-        onclick: function () { tab = k; history.replaceState(null, '', '#' + k); render(); }
-      }, ic(TAB_ICONS[k]), S('tab.' + k));
-    }));
-    var panel = h('div', { class: 'panel card' });
-    ({ general: renderGeneral, neighborhood: renderNeighborhood, slots: renderSlots, contact: renderContact, advanced: renderAdvanced })[tab](panel);
-    add(root, [nav, panel, renderBar()]);
-    window.scrollTo(0, scrollY);
+  function changed() {
+    saveState = 'dirty';
+    updateSaveLabel();
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(flush, 900);
   }
 
-  root.addEventListener('input', onInput);
-  root.addEventListener('change', onInput);
-  function onInput(e) {
-    var k = e.target.getAttribute && e.target.getAttribute('data-k');
-    if (!k) return;
-    var v = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
-    if (e.target.type === 'radio' && !e.target.checked) return;
-    set(k, v);
-    markDirty();
-    // Selects / toggles that change the layout (slot type, contact mode, icon) redraw the panel.
-    if (e.type === 'change' && e.target.hasAttribute('data-rerender')) render();
-  }
-  function markDirty() {
-    if (!dirty) { dirty = true; updateBar(); }
-  }
-
-  // ---- images ---------------------------------------------------------------------------------
-  function dropzone(name, label, hint) {
-    var img = imagesState[name];
-    var input = h('input', { type: 'file', accept: 'image/jpeg,image/png,image/webp', hidden: true });
-    var zone = h('div', { class: 'drop' + (img ? ' has' : ''), tabindex: '0', role: 'button', 'aria-label': label });
-    var st = h("span", { class: "drop-status" });
-
-    function upload(file) {
-      if (!file) return;
-      if (file.size > B.limits.maxUploadMb * 1048576) { alert(S('tooBig', { mb: B.limits.maxUploadMb })); return; }
-      zone.classList.add('busy');
-      st.textContent = S("uploading");
-      var fd = new FormData();
-      fd.append('file', file);
-      api('POST', '/images/' + name, fd, true).then(function (r) {
-        imagesState = r.images;
-        previewStale = true;
-        render();
-      }).catch(function (err) {
-        zone.classList.remove('busy');
-        st.textContent = '';
-        alert(err.message);
-      });
-    }
-    input.addEventListener('change', function () { upload(input.files[0]); });
-    zone.addEventListener('click', function (e) { if (!e.target.closest('.drop-del')) input.click(); });
-    zone.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); input.click(); } });
-    zone.addEventListener('dragover', function (e) { e.preventDefault(); zone.classList.add('over'); });
-    zone.addEventListener('dragleave', function () { zone.classList.remove('over'); });
-    zone.addEventListener('drop', function (e) {
-      e.preventDefault();
-      zone.classList.remove('over');
-      upload(e.dataTransfer.files[0]);
-    });
-
-    if (img) {
-      add(zone, h('img', { src: img.thumb, alt: '' }));
-      add(zone, h('button', {
-        type: 'button', class: 'drop-del', 'aria-label': S('removeImage'), text: '×',
-        onclick: function (e) {
-          e.stopPropagation();
-          if (!confirm(S('removeImageConfirm'))) return;
-          api('DELETE', '/images/' + name).then(function (r) { imagesState = r.images; previewStale = true; render(); })
-            .catch(function (err) { alert(err.message); });
-        }
-      }));
-    } else {
-      add(zone, h('span', { class: 'drop-ph' }, h('b', { text: '+' }), S('dropHere')));
-    }
-    add(zone, st);
-    return h('div', { class: 'dropwrap' }, h('div', { class: 'drop-label', text: label }), zone, hint ? h('small', { class: 'muted', text: hint }) : null, input);
-  }
-
-  // ---- tab: general ---------------------------------------------------------------------------
-  function renderGeneral(p) {
-    add(p, h('h2', { text: S('tab.general') }));
-    add(p, h('div', { class: 'grid2' },
-      dropzone('hero', S('heroImage'), S('heroImageHint')),
-      h('div', null,
-        field(S('eyebrow'), text('hero.eyebrow', { max: 80 }), S('eyebrowHint')),
-        field(S('heroTitle'), text('hero.title', { max: 140, ph: S('heroTitlePh') })),
-        field(S('heroLead'), text('hero.lead', { max: 140, ph: S('heroLeadPh') })),
-        field(S('heroSubtitle'), area('hero.subtitle', { rows: 3, max: 300, ph: S('heroSubtitlePh') })),
-        field(S('ctaText'), text('hero.ctaText', { max: 50 }))
-      )
-    ));
-
-    add(p, h('h3', { text: S('stats') }));
-    add(p, h('p', { class: 'muted small', text: S('statsHint') }));
-    add(p, listEditor('hero.stats', B.limits.maxStats, function () { return { value: '', label: '' }; }, function (i) {
-      return [
-        text('hero.stats.' + i + '.value', { max: 20, ph: S('statValuePh') }),
-        text('hero.stats.' + i + '.label', { max: 40, ph: S('statLabelPh') })
-      ];
-    }));
-
-    add(p, h('h3', { text: S('disclaimer') }));
-    add(p, h('p', { class: 'muted small', text: S('disclaimerHint') }));
-    add(p, h('div', { class: 'grid2' },
-      field(S('disclaimerTitle'), text('hero.disclaimerTitle', { max: 60, ph: S('disclaimerTitlePh') })),
-      field(S('disclaimerText'), area('hero.disclaimerText', { rows: 2, max: 300 }))
-    ));
-  }
-
-  /** Repeating rows (stats, facts, neighborhood items) with add/remove. */
-  function listEditor(path, max, blank, rowFn) {
-    var list = get(path);
-    var wrap = h('div', { class: 'rows' });
-    list.forEach(function (_, i) {
-      add(wrap, h('div', { class: 'row' }, rowFn(i), h('button', {
-        type: 'button', class: 'btn small ghost', 'aria-label': S('remove'), text: '×',
-        onclick: function () { list.splice(i, 1); markDirty(); render(); }
-      })));
-    });
-    if (list.length < max) {
-      add(wrap, h('button', {
-        type: 'button', class: 'btn small', text: '+ ' + S('addRow'),
-        onclick: function () { list.push(blank()); markDirty(); render(); }
-      }));
-    }
-    return wrap;
-  }
-
-  // ---- tab: neighborhood ----------------------------------------------------------------------
-  function renderNeighborhood(p) {
-    add(p, h('h2', { text: S('tab.neighborhood') }));
-    add(p, toggle('neighborhood.enabled', S('neighborhoodEnabled')));
-    add(p, field(S('neighborhoodHeadline'), text('neighborhood.headline', { max: 160, ph: S('neighborhoodHeadlinePh') })));
-    add(p, h('p', { class: 'muted small', text: S('neighborhoodHint') }));
-    add(p, listEditor('neighborhood.items', B.limits.maxItems, function () { return { icon: 'shop', value: '', label: '' }; }, function (i) {
-      var k = 'neighborhood.items.' + i + '.icon';
-      var cur = get(k);
-      var sel = h('select', { 'data-k': k, 'data-rerender': '1' }, B.limits.icons.map(function (n) {
-        return h('option', { value: n, selected: n === cur ? 'selected' : null, text: S('icon.' + n) });
-      }));
-      return [
-        h('span', { class: 'icon-preview', html: B.iconSvgs[cur] || '' }),
-        sel,
-        text('neighborhood.items.' + i + '.value', { max: 20, ph: S('nbValuePh') }),
-        text('neighborhood.items.' + i + '.label', { max: 60, ph: S('nbLabelPh') })
-      ];
-    }));
-  }
-
-  // ---- tab: slots -----------------------------------------------------------------------------
-  function slotBadge(s) {
-    if (s.type === 'floorplan') {
-      return imagesState[s.id + '_BEFORE'] ? ['plan', S('badgeFloorplan')] : ['none', S('badgeNoImage')];
-    }
-    var b = !!imagesState[s.id + '_BEFORE'], a = !!imagesState[s.id + '_AFTER'];
-    if (b && a) return ['slider', S('badgeSlider')];
-    if (b || a) return ['single', S('badgeSingle')];
-    return ['none', S('badgeNoImage')];
-  }
-
-  function renderSlots(p) {
-    add(p, h('h2', { text: S('tab.slots') }));
-    add(p, h('p', { class: 'muted', text: S('slotsIntro') }));
-    var enabledCount = state.slots.filter(function (s) { return s.enabled; }).length;
-    add(p, h('p', { class: 'small' }, S('slotsEnabledCount', { n: enabledCount })));
-    state.slots.forEach(function (s, i) { add(p, slotCard(s, i)); });
-  }
-
-  function slotCard(s, i) {
-    var base = 'slots.' + i;
-    var badge = slotBadge(s);
-    var open = !!openSlots[s.id];
-    var card = h('section', { class: 'slot' + (s.enabled ? ' on' : ' off') + (open ? ' open' : '') });
-
-    var head = h('div', { class: 'slot-head' },
-      h('button', {
-        type: 'button', class: 'slot-toggle', 'aria-expanded': open ? 'true' : 'false',
-        onclick: function () { openSlots[s.id] = !open; render(); }
-      }, h('span', { class: 'slot-no', text: slotNo(s.id) }), h('span', { class: 'slot-title', text: s.title || S('slotUntitled') }), h('span', { class: 'chev', text: open ? '▴' : '▾' })),
-      h('span', { class: 'badge b-' + badge[0], text: badge[1] }),
-      h('label', { class: 'switch' }, h('input', { type: 'checkbox', 'data-k': base + '.enabled', 'data-rerender': '1', checked: s.enabled }), h('span', { class: 'slider' }), h('span', { class: 'sr', text: S('enabled') }))
-    );
-    add(card, head);
-    if (!open) return card;
-
-    var typeSel = h('div', { class: 'seg' }, ['photo', 'floorplan'].map(function (tp) {
-      return h('label', { class: s.type === tp ? 'on' : '' },
-        h('input', { type: 'radio', name: 'type-' + s.id, value: tp, 'data-k': base + '.type', 'data-rerender': '1', checked: s.type === tp }),
-        S('type.' + tp));
-    }));
-
-    var body = h('div', { class: 'slot-body' }, field(S('slotType'), typeSel));
-    if (s.type === 'photo') {
-      add(body, h('div', { class: 'grid2' },
-        dropzone(s.id + '_BEFORE', S('imgBefore'), S('imgBeforeHint')),
-        dropzone(s.id + '_AFTER', S('imgAfter'), S('imgAfterHint'))
-      ));
-      add(body, h('div', { class: 'grid2' },
-        field(S('slotTitle'), text(base + '.title', { max: 80, ph: S('slotTitlePh') })),
-        field(S('slotLevel'), text(base + '.level', { max: 120, ph: S('slotLevelPh') }))
-      ));
-      add(body, field(S('slotDescription'), area(base + '.description', { rows: 4, max: 1200 })));
-      add(body, h('div', { class: 'fld' }, h('span', { text: S('facts') }), listEditor(base + '.facts', B.limits.maxFacts, function () { return { label: '', value: '' }; }, function (j) {
-        return [
-          text(base + '.facts.' + j + '.label', { max: 40, ph: S('factLabelPh') }),
-          text(base + '.facts.' + j + '.value', { max: 120, ph: S('factValuePh') })
-        ];
-      })));
-    } else {
-      add(body, h('div', { class: 'grid2' },
-        field(S('slotTitle'), text(base + '.title', { max: 80, ph: S('floorplanTitlePh') })),
-        field(S('slotLevel'), text(base + '.level', { max: 120, ph: S('floorplanLevelPh') }))
-      ));
-      add(body, field(S('floorplanNote'), area(base + '.description', { rows: 2, max: 1200, ph: S('floorplanNotePh') })));
-      if (!imagesState[s.id + '_BEFORE']) add(body, dropzone(s.id + '_BEFORE', S('imgFloorplan'), S('imgFloorplanHint')));
-      else add(body, pinEditor(s, i));
-    }
-    add(card, body);
-    return card;
-  }
-
-  /** Click the plan to drop a pin, drag pins to move them. */
-  function pinEditor(s, i) {
-    var base = 'slots.' + i + '.pins';
-    var img = imagesState[s.id + '_BEFORE'];
-    var stage = h('div', { class: 'pin-stage' }, h('img', { src: img.full, alt: '', draggable: 'false' }));
-    var dragging = null, moved = false;
-
-    function pct(e) {
-      var r = stage.getBoundingClientRect();
-      return {
-        x: Math.round(Math.min(100, Math.max(0, (e.clientX - r.left) / r.width * 100)) * 10) / 10,
-        y: Math.round(Math.min(100, Math.max(0, (e.clientY - r.top) / r.height * 100)) * 10) / 10
-      };
-    }
-    s.pins.forEach(function (pin, j) {
-      var b = h('button', { type: 'button', class: 'epin', style: 'left:' + pin.x + '%;top:' + pin.y + '%', text: String(j + 1), 'aria-label': pin.label || String(j + 1) });
-      b.addEventListener('pointerdown', function (e) { e.stopPropagation(); dragging = { j: j, el: b }; moved = false; b.setPointerCapture(e.pointerId); });
-      b.addEventListener('pointermove', function (e) {
-        if (!dragging || dragging.j !== j) return;
-        var c = pct(e);
-        pin.x = c.x; pin.y = c.y; moved = true;
-        b.style.left = c.x + '%'; b.style.top = c.y + '%';
-      });
-      b.addEventListener('pointerup', function () { if (moved) markDirty(); dragging = null; });
-      b.addEventListener('click', function (e) { e.stopPropagation(); });
-      add(stage, b);
-    });
-    stage.addEventListener('click', function (e) {
-      if (s.pins.length >= B.limits.maxPins) return;
-      var c = pct(e);
-      s.pins.push({ x: c.x, y: c.y, label: '', slotRef: '' });
-      markDirty();
-      render();
-    });
-
-    var photoSlots = state.slots.filter(function (x) { return x.type === 'photo'; });
-    var rows = h('div', { class: 'rows' }, s.pins.map(function (pin, j) {
-      var k = base + '.' + j;
-      return h('div', { class: 'row' },
-        h('span', { class: 'epin static', text: String(j + 1) }),
-        text(k + '.label', { max: 60, ph: S('pinLabelPh') }),
-        h('select', { 'data-k': k + '.slotRef' },
-          h('option', { value: '', text: S('pinNoPhoto') }),
-          photoSlots.map(function (x) {
-            return h('option', { value: x.id, selected: pin.slotRef === x.id ? 'selected' : null, text: slotNo(x.id) + ' · ' + (x.title || S('slotUntitled')) + (x.enabled ? '' : ' (' + S('off') + ')') });
-          })
-        ),
-        h('button', { type: 'button', class: 'btn small ghost', text: '×', 'aria-label': S('remove'), onclick: function () { s.pins.splice(j, 1); markDirty(); render(); } })
-      );
-    }));
-    return h('div', { class: 'fld' },
-      h('span', { text: S('pins') }),
-      h('small', { class: 'muted', text: S('pinsHint') }),
-      stage,
-      rows,
-      h('div', { class: 'row-actions' }, dropzone(s.id + '_BEFORE', S('imgFloorplanReplace')))
-    );
-  }
-
-  // ---- tab: contact & SEO ---------------------------------------------------------------------
-  function renderContact(p) {
-    add(p, h('h2', { text: S('tab.contact') }));
-    add(p, toggle('contact.enabled', S('contactEnabled')));
-    var mode = state.contact.mode;
-    add(p, field(S('contactMode'), h('div', { class: 'seg' }, ['phone', 'email'].map(function (m) {
-      return h('label', { class: mode === m ? 'on' : '' },
-        h('input', { type: 'radio', name: 'contact-mode', value: m, 'data-k': 'contact.mode', 'data-rerender': '1', checked: mode === m }),
-        S('mode.' + m));
-    })), S('modeHint.' + mode)));
-    if (mode === 'phone' && !B.ownerHasPhone) add(p, h('p', { class: 'flash warn', text: S('noPhoneWarn') }));
-    if (mode === 'email') add(p, toggle('contact.showPhone', S('showPhone')));
-    add(p, field(S('formHeadline'), text('contact.formHeadline', { max: 120 })));
-    add(p, h('p', { class: 'muted small' }, S('agentFromProfile'), ' ', h('a', { href: B.apiBase.replace(/\/api\/listings\/\d+$/, '/profile'), text: S('editProfile') })));
-
-    add(p, h('h3', { text: S('seo') }));
-    add(p, field(S('metaTitle'), text('seo.metaTitle', { max: 120 }), S('metaTitleHint')));
-    add(p, field(S('metaDescription'), area('seo.metaDescription', { rows: 2, max: 300 }), S('metaDescriptionHint')));
-    add(p, h('h3', { text: S('legal') }));
-    add(p, field(S('legalDisclaimer'), area('legal.disclaimer', { rows: 3, max: 1000 })));
-  }
-
-  // ---- tab: advanced (raw JSON + ZIP) ---------------------------------------------------------
-  function renderAdvanced(p) {
-    add(p, h('h2', { text: S('tab.advanced') }));
-    add(p, h('p', { class: 'muted', text: S('advancedIntro') }));
-    add(p, h('div', { class: 'row-actions' },
-      h('a', { class: 'btn', href: B.apiBase.replace('/api/listings/', '/listings/') + '/config.json', text: S('downloadJson') })
-    ));
-
-    var ta = h('textarea', { class: 'code', rows: 22, spellcheck: 'false' }, JSON.stringify(state, null, 2));
-    var msg = h('p', { class: 'small' });
-    add(p, h('h3', { text: S('rawJson') }));
-    add(p, ta);
-    add(p, msg);
-    add(p, h('button', {
-      type: 'button', class: 'btn primary', text: S('applyJson'),
-      onclick: function () {
-        var parsed;
-        try { parsed = JSON.parse(ta.value); } catch (err) { msg.className = 'flash err'; msg.textContent = S('jsonError', { msg: err.message }); return; }
-        state = parsed;
-        save();
-      }
-    }));
-
-    add(p, h('h3', { text: S('zipImport') }));
-    add(p, h('p', { class: 'muted small', text: S('zipHint') }));
-    var zipIn = h('input', { type: 'file', accept: '.zip,application/zip' });
-    var zipMsg = h('p', { class: 'small' });
-    add(p, h('div', { class: 'row-actions' }, zipIn, h('button', {
-      type: 'button', class: 'btn', text: S('zipUpload'),
-      onclick: function () {
-        if (!zipIn.files[0]) return;
-        if (dirty && !confirm(S('zipOverwrite'))) return;
-        var fd = new FormData();
-        fd.append('file', zipIn.files[0]);
-        zipMsg.className = 'small'; zipMsg.textContent = S('zipWorking');
-        setBusy(true);
-        api('POST', '/import', fd, true).then(function (r) {
-          applyServer(r);
-          dirty = false;
-          previewStale = false;
-          tab = 'slots';
-          render();
-          flashBar(S('zipDone', { n: r.imported.length }) + (r.configImported ? ' ' + S('zipConfigImported') : '') + (r.skipped.length ? ' ' + S('zipSkipped', { files: r.skipped.join(', ') }) : ''));
-        }).catch(function (err) { zipMsg.className = 'flash err'; zipMsg.textContent = err.message; })
-          .then(function () { setBusy(false); });
-      }
-    })));
-    add(p, zipMsg);
-  }
-
-  // ---- action bar -----------------------------------------------------------------------------
-  var bar = null;
-  function renderBar() {
-    bar = h('div', { class: 'actionbar' });
-    updateBar();
-    return bar;
-  }
-
-  function updateBar() {
-    if (!bar) return;
-    bar.textContent = '';
-    var left = h('div', { class: 'ab-left' },
-      h('span', { class: 'badge ' + status, text: S('status.' + status) }),
-      h('span', { class: 'small muted', text: S('liveCount', { n: liveCount, max: B.listingLimit }) }),
-      dirty ? h('span', { class: 'small unsaved', text: S('unsaved') }) : (previewStale ? h('span', { class: 'small unsaved', text: S('previewStale') }) : null)
-    );
-    var right = h('div', { class: 'ab-right' },
-      h('a', { class: 'btn', href: B.previewUrl, target: '_blank', rel: 'noopener' }, ic('eye'), S('openPreview')),
-      status === 'published' ? h('a', { class: 'btn', href: B.liveUrl, target: '_blank', rel: 'noopener' }, ic('external'), S('openLive')) : null,
-      h('button', { type: 'button', class: 'btn primary', disabled: busy, onclick: function () { save(); } }, ic('save'), S('saveBuild')),
-      status === 'published'
-        ? [h('button', { type: 'button', class: 'btn bronze', disabled: busy, onclick: publish }, ic('rocket'), S('republish')),
-           h('button', { type: 'button', class: 'btn danger', disabled: busy, text: S('unpublish'), onclick: unpublish })]
-        : h('button', { type: 'button', class: 'btn bronze', disabled: busy, onclick: publish }, ic('rocket'), S('publish'))
-    );
-    add(bar, [left, right]);
-    if (warnings && warnings.length) {
-      add(bar, h('div', { class: 'ab-warn' }, h('b', { text: S('warningsTitle') }), h('ul', null, warnings.map(function (w) { return h('li', { text: w }); }))));
-    }
-    if (barMessage) add(bar, h('div', { class: 'ab-msg', text: barMessage }));
-  }
-
-  var barMessage = '';
-  var barTimer = null;
-  function flashBar(m) {
-    barMessage = m;
-    updateBar();
-    clearTimeout(barTimer);
-    barTimer = setTimeout(function () { barMessage = ''; updateBar(); }, 6000);
-  }
-  function setBusy(b) { busy = b; updateBar(); }
-
-  function applyServer(r) {
-    if (r.config) state = r.config;
-    if (r.images) imagesState = r.images;
-    if (r.status) status = r.status;
-    if (r.warnings) warnings = r.warnings;
-    if (typeof r.liveCount === 'number') liveCount = r.liveCount;
-  }
-
-  function save() {
-    setBusy(true);
-    return api('POST', '/config', { config: state }).then(function (r) {
-      applyServer(r);
-      dirty = false;
-      previewStale = false;
-      render();
-      flashBar(S('saved'));
-      return r;
+  function flush() {
+    clearTimeout(saveTimer);
+    if (inflight) { again = true; return inflight; }
+    if (saveState === 'saved') return Promise.resolve();
+    saveState = 'saving';
+    updateSaveLabel();
+    inflight = api('POST', '/config', { config: cfg }).then(function (r) {
+      warnings = r.warnings || [];
+      if (r.status) status = r.status;
+      if (r.images) imgs = r.images;
+      saveState = 'saved';
     }).catch(function (err) {
-      flashBar(S('saveFailed', { msg: err.message }));
-      throw err;
-    }).then(function (r) { setBusy(false); return r; }, function (e) { setBusy(false); throw e; });
-  }
-
-  function publish() {
-    if (!confirm(status === 'published' ? S('republishConfirm') : S('publishConfirm'))) return;
-    var first = dirty || previewStale ? save() : Promise.resolve();
-    first.then(function () {
-      setBusy(true);
-      return api('POST', '/publish').then(function (r) {
-        applyServer(r);
-        render();
-        flashBar(S('published'));
-        window.open(B.liveUrl, '_blank', 'noopener');
-      });
-    }).catch(function (err) { flashBar(err.message); })
-      .then(function () { setBusy(false); });
-  }
-
-  function unpublish() {
-    if (!confirm(S('unpublishConfirm'))) return;
-    setBusy(true);
-    api('POST', '/unpublish').then(function (r) {
-      applyServer(r);
-      render();
-      flashBar(S('unpublished'));
-    }).catch(function (err) { flashBar(err.message); })
-      .then(function () { setBusy(false); });
+      saveState = 'error';
+      toast(S('saveFailed', { msg: err.message }), 'err');
+    }).then(function () {
+      inflight = null;
+      updateSaveLabel();
+      if (again) { again = false; saveState = 'dirty'; return flush(); }
+    });
+    return inflight;
   }
 
   window.addEventListener('beforeunload', function (e) {
-    if (dirty) { e.preventDefault(); e.returnValue = ''; }
+    if (saveState !== 'saved') { flush(); e.preventDefault(); e.returnValue = ''; }
   });
 
-  if (TABS.indexOf(tab) < 0) tab = 'general';
-  render();
+  // ---- toolbar ------------------------------------------------------------------------------
+  var saveLabel = h('span', { class: 'ed-save' });
+  function updateSaveLabel() {
+    saveLabel.className = 'ed-save ' + saveState;
+    saveLabel.textContent = S('save.' + saveState);
+  }
+
+  var device = 'desktop';
+  function renderTools() {
+    tools.textContent = '';
+    var seg = h('div', { class: 'ed-seg', role: 'group', 'aria-label': S('device') },
+      ['desktop', 'mobile'].map(function (d) {
+        return h('button', {
+          type: 'button', class: device === d ? 'on' : '', 'aria-pressed': device === d ? 'true' : 'false', text: S('device.' + d),
+          onclick: function () { device = d; stage.className = 'ed-stage ' + d; renderTools(); }
+        });
+      }));
+    addTo(tools, [
+      saveLabel,
+      h('span', { class: 'badge ' + status, text: S('status.' + status) }),
+      seg,
+      h('button', { type: 'button', class: 'btn small', onclick: openSettings }, ic('code'), S('settings')),
+      h('button', { type: 'button', class: 'btn small', onclick: openPreview }, ic('eye'), S('openPreview')),
+      status === 'published' ? h('a', { class: 'btn small', href: B.liveUrl, target: '_blank', rel: 'noopener' }, ic('external'), S('openLive')) : null,
+      h('button', { type: 'button', class: 'btn small bronze', onclick: publish }, ic('rocket'), S(status === 'published' ? 'republish' : 'publish')),
+    ]);
+    updateSaveLabel();
+  }
+
+  function openPreview() {
+    // open the tab synchronously (popup blockers), point it at the preview once the save landed
+    var w = window.open('about:blank', '_blank');
+    flush().then(function () { if (w) w.location = B.previewUrl; });
+  }
+
+  // ---- dialogs (parent page) ----------------------------------------------------------------
+  function dialog(title, body, buttons) {
+    var dlg = h('dialog', { class: 'ed-dialog' });
+    var close = function () { dlg.close(); dlg.remove(); };
+    addTo(dlg, [
+      h('h2', { text: title }),
+      body,
+      h('div', { class: 'ed-dialog-actions' }, buttons.map(function (b) {
+        return h('button', { type: 'button', class: 'btn ' + (b.cls || ''), text: b.text, onclick: function () { close(); if (b.fn) b.fn(); } });
+      })),
+    ]);
+    dlg.addEventListener('cancel', function () { dlg.remove(); });
+    document.body.appendChild(dlg);
+    dlg.showModal();
+    return { el: dlg, close: close };
+  }
+
+  function publish() {
+    flush().then(function () {
+      if (saveState === 'error') return;
+      var re = status === 'published';
+      var body = h('div', null,
+        h('p', { text: re ? S('republishConfirm') : S('publishConfirm') }),
+        warnings.length ? h('div', { class: 'flash warn' }, h('b', { text: S('warningsTitle') }),
+          h('ul', null, warnings.map(function (w) { return h('li', { text: w }); }))) : null,
+        h('p', { class: 'muted small', text: S('liveCount', { n: liveCount, max: B.listingLimit }) }));
+      dialog(re ? S('republish') : S('publish'), body, [
+        { text: S('cancel') },
+        { text: warnings.length ? S('publishAnyway') : (re ? S('republish') : S('publish')), cls: 'bronze', fn: doPublish },
+      ]);
+    });
+  }
+
+  function doPublish() {
+    toast(S('publishing'));
+    api('POST', '/publish').then(function (r) {
+      status = r.status;
+      if (typeof r.liveCount === 'number') liveCount = r.liveCount;
+      if (r.liveUrl) B.liveUrl = r.liveUrl;
+      renderTools();
+      toast(S('published'), 'ok');
+    }).catch(function (err) { toast(err.message, 'err'); });
+  }
+
+  function unpublish() {
+    dialog(S('unpublish'), h('p', { text: S('unpublishConfirm') }), [
+      { text: S('cancel') },
+      {
+        text: S('unpublish'), cls: 'danger', fn: function () {
+          api('POST', '/unpublish').then(function (r) {
+            status = r.status;
+            liveCount = r.liveCount;
+            renderTools();
+            toast(S('unpublished'), 'ok');
+          }).catch(function (err) { toast(err.message, 'err'); });
+        }
+      },
+    ]);
+  }
+
+  /** SEO, ZIP import, config.json download, unpublish: the rarely used things. */
+  function openSettings() {
+    var title = h('input', { type: 'text', maxlength: 120, value: cfg.seo.metaTitle, placeholder: S('metaTitlePh') });
+    var desc = h('textarea', { rows: 3, maxlength: 300, placeholder: S('metaDescriptionPh') }, cfg.seo.metaDescription);
+    title.addEventListener('input', function () { cfg.seo.metaTitle = title.value; changed(); });
+    desc.addEventListener('input', function () { cfg.seo.metaDescription = desc.value; changed(); });
+
+    var zipIn = h('input', { type: 'file', accept: '.zip,application/zip', hidden: true });
+    var zipMsg = h('p', { class: 'small' });
+    var d;
+    zipIn.addEventListener('change', function () {
+      var f = zipIn.files[0];
+      if (!f) return;
+      zipMsg.className = 'small'; zipMsg.textContent = S('zipWorking');
+      flush().then(function () {
+        var fd = new FormData();
+        fd.append('file', f);
+        return api('POST', '/import', fd, true);
+      }).then(function (r) {
+        cfg = r.config; imgs = r.images; warnings = r.warnings || [];
+        saveState = 'saved';
+        d.close();
+        renderAll(true);
+        toast(S('zipDone', { n: r.imported.length }) + (r.configImported ? ' ' + S('zipConfigImported') : '') +
+          (r.skipped.length ? ' ' + S('zipSkipped', { files: r.skipped.join(', ') }) : ''), 'ok');
+      }).catch(function (err) { zipMsg.className = 'flash err'; zipMsg.textContent = err.message; });
+    });
+
+    var body = h('div', { class: 'ed-settings' },
+      h('h3', { text: S('seo') }),
+      h('p', { class: 'muted small', text: S('seoHint') }),
+      h('label', { class: 'fld' }, S('metaTitle'), title),
+      h('label', { class: 'fld' }, S('metaDescription'), desc),
+      h('h3', { text: S('zipExport') }),
+      h('p', { class: 'muted small', text: S('zipExportHint') }),
+      h('div', { class: 'row-actions' },
+        h('a', { class: 'btn small primary', href: B.exportZipUrl, text: S('zipDownload'),
+          onclick: function (e) { if (saveState !== 'saved') { e.preventDefault(); var a = e.currentTarget; flush().then(function () { location.href = a.href; }); } } }),
+        h('a', { class: 'btn small', href: B.configJsonUrl, text: S('downloadJson') })),
+      h('h3', { text: S('zipImport') }),
+      h('p', { class: 'muted small', text: S('zipHint') }),
+      h('div', { class: 'row-actions' },
+        h('button', { type: 'button', class: 'btn small', text: S('zipUpload'), onclick: function () { zipIn.click(); } })),
+      zipIn, zipMsg,
+      status === 'published' ? [h('h3', { text: S('unpublish') }), h('p', { class: 'muted small', text: S('unpublishHint') }),
+        h('button', { type: 'button', class: 'btn small danger', text: S('unpublish'), onclick: function () { d.close(); unpublish(); } })] : null
+    );
+    d = dialog(S('settings'), body, [{ text: S('done'), cls: 'primary' }]);
+  }
+
+  // ---- images -------------------------------------------------------------------------------
+  var fileIn = h('input', { type: 'file', accept: 'image/jpeg,image/png,image/webp', hidden: true });
+  document.body.appendChild(fileIn);
+  var fileCb = null;
+  fileIn.addEventListener('change', function () { var f = fileIn.files[0]; fileIn.value = ''; if (f && fileCb) fileCb(f); });
+  function pickFile(cb) { fileCb = cb; fileIn.click(); }
+
+  function imgUrl(name, ph, thumb) {
+    var i = imgs[name];
+    return i ? (thumb ? i.thumb : i.full) : B.placeholders[ph];
+  }
+
+  function upload(name, file, busyEl) {
+    if (!file) return;
+    if (!/^image\/(jpeg|png|webp)$/.test(file.type)) { toast(S('badImageType'), 'err'); return; }
+    if (file.size > B.limits.maxUploadMb * 1048576) { toast(S('tooBig', { mb: B.limits.maxUploadMb }), 'err'); return; }
+    if (busyEl) busyEl.classList.add('kid-busy');
+    var fd = new FormData();
+    fd.append('file', file);
+    api('POST', '/images/' + name, fd, true).then(function (r) {
+      imgs = r.images;
+      renderAll();
+      changed(); // rebuild the preview HTML with the new photo
+    }).catch(function (err) {
+      if (busyEl) busyEl.classList.remove('kid-busy');
+      toast(err.message, 'err');
+    });
+  }
+
+  function removeImage(name) {
+    return api('DELETE', '/images/' + name).then(function (r) { imgs = r.images; renderAll(); changed(); })
+      .catch(function (err) { toast(err.message, 'err'); });
+  }
+
+  /** Make `el` (in the canvas) accept a dropped image file for `name`. */
+  function dropTarget(el, name) {
+    el.addEventListener('dragover', function (e) { e.preventDefault(); el.classList.add('kid-over'); });
+    el.addEventListener('dragleave', function () { el.classList.remove('kid-over'); });
+    el.addEventListener('drop', function (e) {
+      e.preventDefault();
+      el.classList.remove('kid-over');
+      upload(name, e.dataTransfer.files[0], el);
+    });
+  }
+
+  /** Overlay buttons on a photo: replace (+ remove when it's a real upload). */
+  function photoTools(name, label, busyEl, extraClass) {
+    var has = !!imgs[name];
+    return c('div', { class: 'kid-phototools ' + (extraClass || '') },
+      c('button', { type: 'button', class: 'kid-btn', onclick: function (e) { e.stopPropagation(); pickFile(function (f) { upload(name, f, busyEl); }); } },
+        (has ? S('replaceImage') : S('uploadImage')) + (label ? ' · ' + label : '')),
+      has ? c('button', { type: 'button', class: 'kid-btn kid-icon', title: S('removeImage'), 'aria-label': S('removeImage'), text: '×',
+        onclick: function (e) { e.stopPropagation(); if (confirm(S('removeImageConfirm'))) removeImage(name); } }) : null
+    );
+  }
+
+  // ---- editable text ------------------------------------------------------------------------
+  var PLAINTEXT = (function () { var d = document.createElement('div'); try { d.contentEditable = 'plaintext-only'; } catch (e) { return false; } return d.contentEditable === 'plaintext-only'; })();
+
+  function readText(el, multi) {
+    var s = (el.innerText || '').replace(/ /g, ' ');
+    if (!multi) s = s.replace(/\s*\n\s*/g, ' ');
+    return s.replace(/\n$/, '');
+  }
+
+  function setText(el, v) {
+    if (el === doc.activeElement) return;
+    if (el.textContent !== (v || '')) el.textContent = v || '';
+  }
+
+  /**
+   * opts: { get(), set(v), ph, max, multi }
+   * Writes into cfg on every keystroke; never re-renders anything.
+   */
+  function editable(el, opts) {
+    if (!el) return el;
+    el.contentEditable = PLAINTEXT ? 'plaintext-only' : 'true';
+    el.spellcheck = true;
+    el.classList.add('kid-edit');
+    el.setAttribute('data-ph', opts.ph || '');
+    el.setAttribute('role', 'textbox');
+    if (opts.multi) el.setAttribute('aria-multiline', 'true');
+    el._kid = opts;
+    setText(el, opts.get());
+    if (el._kidBound) return el;
+    el._kidBound = true;
+    el.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' && !el._kid.multi) { e.preventDefault(); el.blur(); }
+      if (e.key === 'Escape') el.blur();
+    });
+    el.addEventListener('beforeinput', function (e) {
+      var o = el._kid;
+      if (o.max && /^insert/.test(e.inputType) && e.inputType !== 'insertFromPaste') {
+        var sel = doc.getSelection();
+        var selLen = sel && sel.rangeCount ? sel.toString().length : 0;
+        if (readText(el, o.multi).length - selLen >= o.max) { e.preventDefault(); toast(S('maxChars', { n: o.max })); }
+      }
+    });
+    el.addEventListener('paste', function (e) {
+      e.preventDefault();
+      var o = el._kid;
+      var t = (e.clipboardData || window.clipboardData).getData('text/plain') || '';
+      if (!o.multi) t = t.replace(/\s*\n\s*/g, ' ');
+      var sel = doc.getSelection();
+      var room = o.max ? o.max - (readText(el, o.multi).length - (sel ? sel.toString().length : 0)) : t.length;
+      if (room <= 0) { toast(S('maxChars', { n: o.max })); return; }
+      if (t.length > room) { t = t.slice(0, room); toast(S('maxChars', { n: o.max })); }
+      doc.execCommand('insertText', false, t);
+    });
+    el.addEventListener('input', function () {
+      var o = el._kid;
+      var v = readText(el, o.multi);
+      if (!v.trim()) { el.textContent = ''; v = ''; } // keeps :empty (the hint text) working
+      o.set(v);
+      changed();
+      if (o.after) o.after(v);
+    });
+    el.addEventListener('blur', function () { setText(el, el._kid.get()); });
+    return el;
+  }
+
+  function path(obj, key) {
+    return { get: function () { return obj()[key]; }, set: function (v) { obj()[key] = v; } };
+  }
+  function opt(base, more) { return Object.assign(base, more); }
+
+  // ---- the canvas ---------------------------------------------------------------------------
+  frame.addEventListener('load', function () {
+    doc = frame.contentDocument;
+    var link = doc.createElement('link');
+    link.rel = 'stylesheet';
+    link.href = B.canvasCss;
+    doc.head.appendChild(link);
+    doc.documentElement.classList.add('kid-editing');
+    setup();
+    renderAll(true);
+  });
+  frame.src = B.canvasUrl;
+
+  /** One-time wiring of the fixed parts of the template. */
+  function setup() {
+    // Links never navigate inside the editor; in-page anchors still scroll.
+    doc.addEventListener('click', function (e) {
+      var a = e.target.closest && e.target.closest('a');
+      if (!a) return;
+      e.preventDefault();
+      var href = a.getAttribute('href') || '';
+      if (href.charAt(0) === '#' && !a.isContentEditable) {
+        var t = doc.getElementById(href.slice(1));
+        if (t) t.scrollIntoView({ behavior: 'smooth' });
+      }
+    }, true);
+    doc.addEventListener('keydown', function (e) { if (e.key === 'Escape') closePop(); });
+    doc.addEventListener('pointerdown', function (e) { if (pop && !pop.contains(e.target)) closePop(); });
+
+    // <picture><source> would override the <img> src we set: the canvas uses plain <img>s.
+    [].forEach.call(doc.querySelectorAll('.pic source, .ba source'), function (s) { s.remove(); });
+
+    // street + town are fixed at creation
+    var logo = q('nav .logo');
+    if (logo) logo.title = S('streetFixed');
+
+    var hero = q('.hero');
+    editable(q('.hero .text .lab'), opt(path(function () { return cfg.hero; }, 'eyebrow'), { ph: S('ph.eyebrow'), max: 80 }));
+    editable(q('.hero h1'), opt(path(function () { return cfg.hero; }, 'title'), { ph: S('ph.title'), max: 140 }));
+    editable(q('.hero .sub .lead'), opt(path(function () { return cfg.hero; }, 'lead'), { ph: S('ph.lead'), max: 140 }));
+    editable(q('.hero .sub > span'), opt(path(function () { return cfg.hero; }, 'subtitle'), { ph: S('ph.subtitle'), max: 300, multi: true }));
+    editable(q('.hero .ctas .pill.bronze'), opt(path(function () { return cfg.hero; }, 'ctaText'), { ph: S('ph.cta'), max: 50 }));
+    editable(q('.hero .float b'), opt(path(function () { return cfg.hero; }, 'disclaimerTitle'), { ph: S('ph.disclaimerTitle'), max: 60 }));
+    editable(q('.hero .float span'), opt(path(function () { return cfg.hero; }, 'disclaimerText'), { ph: S('ph.disclaimerText'), max: 300, multi: true }));
+    var heroPic = q('.hero .pic');
+    if (heroPic) dropTarget(heroPic, 'hero');
+    if (hero) hero.classList.remove('nohero');
+
+    editable(q('.area .alead'), opt(path(function () { return cfg.neighborhood; }, 'headline'), { ph: S('ph.nbHeadline'), max: 160 }));
+    editable(q('.inquiry h2'), opt(path(function () { return cfg.contact; }, 'formHeadline'), { ph: S('ph.formHeadline'), max: 120 }));
+    editable(q('footer.legal > p'), opt(path(function () { return cfg.legal; }, 'disclaimer'), { ph: S('ph.legal'), max: 1000, multi: true }));
+
+    // the current room's text fields (re-pointed at the selected slot on every render)
+    var room = function () { return slotById(curRoom) || {}; };
+    editable(q('#rname'), opt(path(room, 'title'), { ph: S('ph.roomTitle'), max: 80, after: refreshThumbLabels }));
+    editable(q('#rlvl'), opt(path(room, 'level'), { ph: S('ph.roomLevel'), max: 120, after: refreshThumbLabels }));
+    editable(q('#rtext'), opt(path(room, 'description'), { ph: S('ph.roomText'), max: 1200, multi: true }));
+    var prev = q('#prev'), next = q('#next');
+    if (prev) prev.onclick = function () { stepRoom(-1); };
+    if (next) next.onclick = function () { stepRoom(1); };
+    var ba = q('#ba');
+    if (ba) {
+      // drop on the left half = "now", right half = "plan"
+      ba.addEventListener('dragover', function (e) { e.preventDefault(); ba.classList.add('kid-over'); });
+      ba.addEventListener('dragleave', function () { ba.classList.remove('kid-over'); });
+      ba.addEventListener('drop', function (e) {
+        e.preventDefault();
+        ba.classList.remove('kid-over');
+        if (!curRoom) return;
+        var r = ba.getBoundingClientRect();
+        var side = e.clientX - r.left < r.width / 2 ? 'BEFORE' : 'AFTER';
+        upload(curRoom + '_' + side, e.dataTransfer.files[0], ba);
+      });
+    }
+    // the inquiry form is only a picture of itself in the editor
+    var form = q('#inquiry-form');
+    if (form) form.setAttribute('inert', '');
+
+    // section switches
+    sectionSwitch(q('.area'), function () { return cfg.neighborhood.enabled; }, function (v) { cfg.neighborhood.enabled = v; }, S('section.neighborhood'));
+    sectionSwitch(q('.inquiry'), function () { return cfg.contact.enabled; }, function (v) { cfg.contact.enabled = v; }, S('section.contact'));
+  }
+
+  /** A floating "Section: on/off" chip at the top of a section; off = dimmed, not published. */
+  function sectionSwitch(section, get, set, label) {
+    if (!section) return;
+    var input = c('input', { type: 'checkbox' });
+    var chip = c('label', { class: 'kid-chip kid-switch' }, input, c('span', { class: 'kid-knob' }), c('span', { class: 'kid-chip-text' }));
+    input.addEventListener('change', function () { set(input.checked); changed(); renderAll(); });
+    section.classList.add('kid-section');
+    section.insertBefore(chip, section.firstChild);
+    section._kidSwitch = function () {
+      var on = !!get();
+      input.checked = on;
+      chip.querySelector('.kid-chip-text').textContent = label + ': ' + (on ? S('on') : S('offHidden'));
+      section.classList.toggle('kid-off', !on);
+    };
+  }
+
+  // ---- rendering ----------------------------------------------------------------------------
+  function renderAll(force) {
+    if (!doc) return;
+    closePop();
+    if (force) [].forEach.call(doc.querySelectorAll('.kid-edit'), function (el) {
+      if (el._kid) el.textContent = el._kid.get() || '';
+    });
+    renderHero();
+    renderStats();
+    renderNeighborhood();
+    renderRooms();
+    renderPlans();
+    renderContact();
+    renderNav();
+    [].forEach.call(doc.querySelectorAll('.kid-section'), function (s) { if (s._kidSwitch) s._kidSwitch(); });
+    renderTools();
+  }
+
+  function renderHero() {
+    var pic = q('.hero .pic');
+    if (!pic) return;
+    var img = q('img', pic);
+    img.src = imgUrl('hero', 'hero');
+    pic.classList.toggle('kid-ph', !imgs.hero);
+    pic.classList.remove('kid-busy');
+    [].forEach.call(pic.querySelectorAll('.kid-phototools,.kid-phbadge'), function (x) { x.remove(); });
+    if (!imgs.hero) pic.appendChild(c('span', { class: 'kid-phbadge', text: S('placeholderBadge') }));
+    pic.appendChild(photoTools('hero', S('heroImage'), pic));
+  }
+
+  /** "+ add" tile used by every list. */
+  function addTile(label, fn, cls) {
+    return c('button', { type: 'button', class: 'kid-add ' + (cls || ''), onclick: function (e) { e.stopPropagation(); fn(); } }, c('b', { text: '+' }), ' ' + label);
+  }
+  function removeBtn(fn, label) {
+    return c('button', { type: 'button', class: 'kid-x', title: label || S('remove'), 'aria-label': label || S('remove'), text: '×',
+      onclick: function (e) { e.stopPropagation(); fn(); } });
+  }
+
+  function renderStats() {
+    var box = q('.hero .stats');
+    if (!box) return;
+    box.textContent = '';
+    var list = cfg.hero.stats;
+    list.forEach(function (s, i) {
+      var item = function () { return cfg.hero.stats[i]; };
+      box.appendChild(c('div', { class: 'kid-item' },
+        editable(c('b'), opt(path(item, 'value'), { ph: S('ph.statValue'), max: 20 })),
+        editable(c('span'), opt(path(item, 'label'), { ph: S('ph.statLabel'), max: 40 })),
+        removeBtn(function () { list.splice(i, 1); changed(); renderStats(); })));
+    });
+    if (list.length < B.limits.maxStats) {
+      box.appendChild(addTile(S('addStat'), function () { list.push({ value: '', label: '' }); changed(); renderStats(); focusLast(box, 'b'); }, 'kid-add-stat'));
+    }
+  }
+
+  function focusLast(box, sel) {
+    var all = box.querySelectorAll(sel + '.kid-edit');
+    if (all.length) all[all.length - 1].focus();
+  }
+
+  function renderNeighborhood() {
+    var ul = q('.area .aicons');
+    if (!ul) return;
+    ul.textContent = '';
+    var list = cfg.neighborhood.items;
+    list.forEach(function (it, i) {
+      var item = function () { return cfg.neighborhood.items[i]; };
+      var iconBtn = c('button', { type: 'button', class: 'kid-iconbtn', title: S('pickIcon'), 'aria-label': S('pickIcon'), html: B.iconSvgs[it.icon] || '' });
+      iconBtn.addEventListener('click', function (e) { e.stopPropagation(); iconPicker(iconBtn, it); });
+      ul.appendChild(c('li', { class: 'kid-item' }, iconBtn,
+        editable(c('b'), opt(path(item, 'value'), { ph: S('ph.nbValue'), max: 20 })),
+        editable(c('span'), opt(path(item, 'label'), { ph: S('ph.nbLabel'), max: 60 })),
+        removeBtn(function () { list.splice(i, 1); changed(); renderNeighborhood(); })));
+    });
+    if (list.length < B.limits.maxItems) {
+      ul.appendChild(c('li', { class: 'kid-add-li' }, addTile(S('addNb'), function () {
+        list.push({ icon: B.limits.icons[list.length % B.limits.icons.length], value: '', label: '' });
+        changed(); renderNeighborhood(); focusLast(ul, 'b');
+      })));
+    }
+  }
+
+  function iconPicker(anchor, item) {
+    var grid = c('div', { class: 'kid-icongrid' }, B.limits.icons.map(function (n) {
+      return c('button', {
+        type: 'button', class: n === item.icon ? 'on' : '', title: S('icon.' + n),
+        onclick: function () { item.icon = n; changed(); closePop(); renderNeighborhood(); }
+      }, c('span', { html: B.iconSvgs[n] }), c('small', { text: S('icon.' + n) }));
+    }));
+    openPop(anchor, [c('b', { text: S('pickIcon') }), grid]);
+  }
+
+  // ---- rooms (photo slots) ------------------------------------------------------------------
+  function stepRoom(d) {
+    var list = rooms();
+    if (!list.length) return;
+    var i = list.indexOf(slotById(curRoom));
+    curRoom = list[(i + d + list.length) % list.length].id;
+    renderRooms();
+  }
+
+  function addRoom() {
+    var s = freeSlot();
+    if (!s) { toast(S('noFreeSlot'), 'err'); return; }
+    var stale = ['_BEFORE', '_AFTER'].filter(function (x) { return imgs[s.id + x]; });
+    blankSlot(s, 'photo');
+    s.enabled = true;
+    curRoom = s.id;
+    changed();
+    Promise.all(stale.map(function (x) { return api('DELETE', '/images/' + s.id + x).then(function (r) { imgs = r.images; }); }))
+      .then(function () { renderRooms(); var n = q('#rname'); if (n) { n.scrollIntoView({ block: 'center' }); n.focus(); } });
+  }
+
+  function deleteRoom(s) {
+    if (!confirm(S('deleteRoomConfirm', { name: s.title || S('untitledRoom') }))) return;
+    var names = ['_BEFORE', '_AFTER'].map(function (x) { return s.id + x; }).filter(function (n) { return imgs[n]; });
+    s.enabled = false;
+    blankSlot(s, 'photo');
+    cfg.slots.forEach(function (p) { p.pins.forEach(function (pin) { if (pin.slotRef === s.id) pin.slotRef = ''; }); });
+    curRoom = null;
+    changed();
+    Promise.all(names.map(function (n) { return api('DELETE', '/images/' + n).then(function (r) { imgs = r.images; }); }))
+      .then(function () { renderAll(); });
+  }
+
+  function refreshThumbLabels() {
+    var track = q('#track');
+    if (!track) return;
+    rooms().forEach(function (s) {
+      var b = track.querySelector('[data-slot="' + s.id + '"]');
+      if (!b) return;
+      b.querySelector('span').textContent = s.title || S('untitledRoom');
+      b.querySelector('small').textContent = (s.level || '').split(' · ')[0];
+    });
+  }
+
+  function renderRooms() {
+    var section = q('.rooms');
+    if (!section) return;
+    var list = rooms();
+    if (!slotById(curRoom) || !slotById(curRoom).enabled || slotById(curRoom).type !== 'photo') curRoom = list.length ? list[0].id : null;
+    section.classList.toggle('kid-empty', !list.length);
+    section.classList.remove('onlyone');
+
+    var track = q('#track');
+    track.textContent = '';
+    list.forEach(function (s) {
+      var main = imgs[s.id + '_AFTER'] ? s.id + '_AFTER' : s.id + '_BEFORE';
+      var b = c('button', { type: 'button', 'data-slot': s.id, 'aria-pressed': s.id === curRoom ? 'true' : 'false' },
+        c('img', { src: imgUrl(main, imgs[s.id + '_AFTER'] ? 'after' : 'before', true), alt: '', width: 420, height: 315 }),
+        c('span', { text: s.title || S('untitledRoom') }), c('small', { text: (s.level || '').split(' · ')[0] }));
+      b.addEventListener('click', function (e) { e.stopPropagation(); curRoom = s.id; renderRooms(); });
+      track.appendChild(b);
+    });
+    track.appendChild(addTile(S('addRoom'), addRoom, 'kid-add-room'));
+
+    // empty state: one big button instead of the carousel
+    var empty = q('.kid-rooms-empty', section);
+    if (!list.length) {
+      if (!empty) {
+        empty = c('div', { class: 'kid-rooms-empty' }, c('p', { text: S('roomsEmpty') }), addTile(S('addRoom'), addRoom));
+        q('.rwrap', section).appendChild(empty);
+      }
+      return;
+    }
+    if (empty) empty.remove();
+
+    var s = slotById(curRoom);
+    [q('#rname'), q('#rlvl'), q('#rtext')].forEach(function (el) { if (el && el._kid) el.textContent = el._kid.get() || ''; });
+
+    // facts
+    var facts = q('#rfacts');
+    facts.textContent = '';
+    s.facts.forEach(function (f, i) {
+      var item = function () { return slotById(curRoom).facts[i]; };
+      facts.appendChild(c('div', { class: 'kid-item' },
+        editable(c('h4'), opt(path(item, 'label'), { ph: S('ph.factLabel'), max: 40 })),
+        editable(c('p'), opt(path(item, 'value'), { ph: S('ph.factValue'), max: 120 })),
+        removeBtn(function () { s.facts.splice(i, 1); changed(); renderRooms(); })));
+    });
+    if (s.facts.length < B.limits.maxFacts) {
+      facts.appendChild(addTile(S('addFact'), function () { s.facts.push({ label: '', value: '' }); changed(); renderRooms(); focusLast(facts, 'h4'); }, 'kid-add-fact'));
+    }
+
+    // room actions under the text
+    var acts = q('.kid-room-actions', section);
+    if (!acts) { acts = c('div', { class: 'kid-room-actions' }); q('.rleft', section).insertBefore(acts, q('.thumbs', section)); }
+    acts.textContent = '';
+    acts.appendChild(c('button', { type: 'button', class: 'kid-btn kid-danger', text: S('deleteRoom'), onclick: function () { deleteRoom(s); } }));
+
+    // before / after
+    var ba = q('#ba');
+    var bef = q('.bef', ba), aft = q('.aft', ba);
+    var hasB = !!imgs[s.id + '_BEFORE'], hasA = !!imgs[s.id + '_AFTER'];
+    bef.src = imgUrl(s.id + '_BEFORE', 'before');
+    aft.src = imgUrl(s.id + '_AFTER', 'after');
+    ba.classList.remove('single', 'kid-busy');
+    ba.classList.toggle('kid-ph-before', !hasB);
+    ba.classList.toggle('kid-ph-after', !hasA);
+    [].forEach.call(ba.querySelectorAll('.kid-phototools,.kid-phbadge'), function (x) { x.remove(); });
+    ba.appendChild(photoTools(s.id + '_BEFORE', S('imgBefore'), ba, 'kid-left'));
+    ba.appendChild(photoTools(s.id + '_AFTER', S('imgAfter'), ba, 'kid-right'));
+    if (!hasB || !hasA) {
+      ba.appendChild(c('span', { class: 'kid-phbadge kid-bottom', text: !hasB && !hasA ? S('placeholderBadge') : (!hasB ? S('placeholderBefore') : S('placeholderAfter')) }));
+    }
+  }
+
+  // ---- floor plans --------------------------------------------------------------------------
+  function addPlan() {
+    var s = freeSlot();
+    if (!s) { toast(S('noFreeSlot'), 'err'); return; }
+    var stale = ['_BEFORE', '_AFTER'].filter(function (x) { return imgs[s.id + x]; });
+    blankSlot(s, 'floorplan');
+    s.enabled = true;
+    changed();
+    Promise.all(stale.map(function (x) { return api('DELETE', '/images/' + s.id + x).then(function (r) { imgs = r.images; }); }))
+      .then(function () { renderPlans(); });
+  }
+
+  function deletePlan(s) {
+    if (!confirm(S('deletePlanConfirm'))) return;
+    var name = s.id + '_BEFORE';
+    s.enabled = false;
+    blankSlot(s, 'photo');
+    changed();
+    (imgs[name] ? api('DELETE', '/images/' + name).then(function (r) { imgs = r.images; }) : Promise.resolve())
+      .then(function () { renderAll(); });
+  }
+
+  function renderPlans() {
+    var wrap = q('.plan .pwrap');
+    if (!wrap) return;
+    var box = q('.kid-plans', wrap);
+    if (!box) { box = c('div', { class: 'kid-plans' }); wrap.insertBefore(box, q('#tip', wrap)); }
+    box.textContent = '';
+    var list = plans();
+    q('.plan').classList.toggle('kid-empty', !list.length);
+    list.forEach(function (s) {
+      var name = s.id + '_BEFORE';
+      var has = !!imgs[name];
+      var stageEl = c('div', { class: 'plan-box' + (has ? '' : ' kid-ph') },
+        c('img', { src: imgUrl(name, 'plan'), alt: '', draggable: 'false' }));
+      dropTarget(stageEl, name);
+      if (has) {
+        s.pins.forEach(function (pin, j) { stageEl.appendChild(pinEl(s, stageEl, pin, j)); });
+        stageEl.addEventListener('click', function (e) {
+          if (e.target.closest('.pin,.kid-phototools')) return;
+          if (s.pins.length >= B.limits.maxPins) { toast(S('maxPins', { n: B.limits.maxPins }), 'err'); return; }
+          var p = pct(stageEl, e);
+          s.pins.push({ x: p.x, y: p.y, label: '', slotRef: '' });
+          changed();
+          renderPlans();
+          var pins = box.querySelectorAll('[data-plan="' + s.id + '"] .pin');
+          if (pins.length) pinPopover(s, pins[pins.length - 1], s.pins[s.pins.length - 1]);
+        });
+      } else {
+        stageEl.appendChild(c('span', { class: 'kid-phbadge', text: S('placeholderPlan') }));
+      }
+      stageEl.appendChild(photoTools(name, S('imgFloorplan'), stageEl));
+      var plan = function () { return slotById(s.id); };
+      box.appendChild(c('div', { class: 'fp', 'data-plan': s.id },
+        editable(c('h2'), opt(path(plan, 'title'), { ph: S('ph.planTitle'), max: 80 })),
+        editable(c('p', { class: 'rlvl' }), opt(path(plan, 'level'), { ph: S('ph.planLevel'), max: 120 })),
+        c('div', { class: 'plan-frame' }, stageEl),
+        c('p', { class: 'small kid-hint', text: has ? S('pinsHint') : S('planUploadHint') }),
+        editable(c('p', { class: 'small' }), opt(path(plan, 'description'), { ph: S('ph.planNote'), max: 1200, multi: true })),
+        c('div', { class: 'kid-room-actions' }, c('button', { type: 'button', class: 'kid-btn kid-danger', text: S('deletePlan'), onclick: function () { deletePlan(s); } }))
+      ));
+    });
+    box.appendChild(addTile(S('addPlan'), addPlan, 'kid-add-plan'));
+  }
+
+  function pct(stageEl, e) {
+    var r = stageEl.getBoundingClientRect();
+    return {
+      x: Math.round(Math.min(100, Math.max(0, (e.clientX - r.left) / r.width * 100)) * 10) / 10,
+      y: Math.round(Math.min(100, Math.max(0, (e.clientY - r.top) / r.height * 100)) * 10) / 10,
+    };
+  }
+
+  /** Pin: drag to move, click to edit its label / linked room. */
+  function pinEl(s, stageEl, pin, j) {
+    var b = c('button', { type: 'button', class: 'pin', style: 'left:' + pin.x + '%;top:' + pin.y + '%', text: String(j + 1), title: pin.label || '' });
+    var drag = null;
+    b.addEventListener('pointerdown', function (e) { e.stopPropagation(); drag = { moved: false }; b.setPointerCapture(e.pointerId); });
+    b.addEventListener('pointermove', function (e) {
+      if (!drag) return;
+      var p = pct(stageEl, e);
+      if (Math.abs(p.x - pin.x) + Math.abs(p.y - pin.y) > 0.4) drag.moved = true;
+      if (!drag.moved) return;
+      pin.x = p.x; pin.y = p.y;
+      b.style.left = p.x + '%'; b.style.top = p.y + '%';
+    });
+    b.addEventListener('pointerup', function () {
+      var moved = drag && drag.moved;
+      drag = null;
+      if (moved) changed(); else pinPopover(s, b, pin);
+    });
+    b.addEventListener('click', function (e) { e.stopPropagation(); });
+    return b;
+  }
+
+  function pinPopover(s, anchor, pin) {
+    var label = c('input', { type: 'text', maxlength: 60, value: pin.label, placeholder: S('ph.pinLabel') });
+    label.addEventListener('input', function () { pin.label = label.value; anchor.title = label.value; changed(); });
+    label.addEventListener('keydown', function (e) { if (e.key === 'Enter') closePop(); });
+    var sel = c('select', null, c('option', { value: '', text: S('pinNoPhoto') }), rooms().map(function (r) {
+      return c('option', { value: r.id, selected: pin.slotRef === r.id ? 'selected' : null, text: r.title || S('untitledRoom') + ' ' + slotNo(r.id) });
+    }));
+    sel.addEventListener('change', function () { pin.slotRef = sel.value; changed(); });
+    openPop(anchor, [
+      c('b', { text: S('pinTitle', { n: s.pins.indexOf(pin) + 1 }) }),
+      c('label', { class: 'kid-fld' }, S('pinLabel'), label),
+      c('label', { class: 'kid-fld' }, S('pinRoom'), sel),
+      c('div', { class: 'kid-pop-actions' },
+        c('button', { type: 'button', class: 'kid-btn kid-danger', text: S('deletePin'), onclick: function () { s.pins.splice(s.pins.indexOf(pin), 1); changed(); closePop(); renderPlans(); } }),
+        c('button', { type: 'button', class: 'kid-btn kid-primary', text: S('done'), onclick: closePop })),
+    ]);
+    label.focus();
+  }
+
+  // ---- contact ------------------------------------------------------------------------------
+  function renderContact() {
+    var sec = q('.inquiry');
+    if (!sec) return;
+    var mode = cfg.contact.mode;
+    q('.iwrap', sec).classList.toggle('phone-only', mode === 'phone');
+    var call = q('.callbox', sec), form = q('#inquiry-form', sec);
+    if (call) call.hidden = mode !== 'phone';
+    if (form) form.hidden = mode !== 'email';
+    var intros = sec.querySelectorAll('.iwrap > div:first-child > p.sub');
+    // template order: email intro, then phone intro
+    if (intros[0]) intros[0].hidden = mode !== 'email';
+    if (intros[1]) intros[1].hidden = mode !== 'phone';
+
+    var bar = q('.kid-contact-bar', sec);
+    if (!bar) { bar = c('div', { class: 'kid-contact-bar' }); q('.iwrap', sec).parentNode.insertBefore(bar, q('.iwrap', sec)); }
+    bar.textContent = '';
+    bar.appendChild(c('div', { class: 'kid-seg' }, ['phone', 'email'].map(function (m) {
+      return c('button', { type: 'button', class: mode === m ? 'on' : '', text: S('mode.' + m),
+        onclick: function () { cfg.contact.mode = m; changed(); renderContact(); renderNav(); } });
+    })));
+    bar.appendChild(c('span', { class: 'kid-note', text: S('modeHint.' + mode) }));
+    if (mode === 'email') {
+      var cb = c('input', { type: 'checkbox', checked: cfg.contact.showPhone });
+      cb.addEventListener('change', function () { cfg.contact.showPhone = cb.checked; changed(); renderContact(); });
+      bar.appendChild(c('label', { class: 'kid-check' }, cb, ' ' + S('showPhone')));
+    }
+    if (mode === 'phone' && !B.ownerHasPhone) bar.appendChild(c('span', { class: 'kid-warn', text: S('noPhoneWarn') }));
+
+    // agent card comes from the profile
+    var card = q('.agent-card', sec);
+    if (card && !q('.kid-from-profile', card)) {
+      card.appendChild(c('a', { class: 'kid-from-profile', href: B.profileUrl, text: S('agentFromProfile'),
+        onclick: function (e) { e.preventDefault(); window.open(B.profileUrl, '_blank'); } }));
+    }
+    var phoneLine = card && card.querySelector('div > span:nth-of-type(2)');
+    if (phoneLine) phoneLine.hidden = !(mode === 'phone' || cfg.contact.showPhone);
+  }
+
+  /** Top nav links follow what will actually be on the live page. */
+  function renderNav() {
+    var show = {
+      '#kornyek': cfg.neighborhood.enabled,
+      '#szobak': rooms().length > 0,
+      '#alaprajz': plans().length > 0,
+      '#kapcsolat': cfg.contact.enabled,
+    };
+    [].forEach.call(doc.querySelectorAll('nav .links a'), function (a) {
+      var k = a.getAttribute('href');
+      if (k in show) a.hidden = !show[k];
+    });
+  }
+
+  // ---- popover inside the canvas ------------------------------------------------------------
+  var pop = null;
+  function openPop(anchor, content) {
+    closePop();
+    pop = c('div', { class: 'kid-pop', role: 'dialog' }, content);
+    doc.body.appendChild(pop);
+    var r = anchor.getBoundingClientRect();
+    var w = pop.offsetWidth, vw = doc.documentElement.clientWidth;
+    var left = Math.min(Math.max(8, r.left + r.width / 2 - w / 2), vw - w - 8);
+    pop.style.left = (left + frame.contentWindow.scrollX) + 'px';
+    pop.style.top = (r.bottom + 10 + frame.contentWindow.scrollY) + 'px';
+  }
+  function closePop() { if (pop) { pop.remove(); pop = null; } }
+
+  renderTools();
 })();

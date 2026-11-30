@@ -29,8 +29,8 @@ for (const f of files) {
 }
 // Dynamic keys built in code
 const dynamic = [];
-['general', 'neighborhood', 'slots', 'contact', 'advanced'].forEach(k => dynamic.push('editor.tab.' + k));
-['photo', 'floorplan'].forEach(k => dynamic.push('editor.type.' + k));
+['saved', 'dirty', 'saving', 'error'].forEach(k => dynamic.push('editor.save.' + k));
+['desktop', 'mobile'].forEach(k => dynamic.push('editor.device.' + k));
 ['phone', 'email'].forEach(k => { dynamic.push('editor.mode.' + k); dynamic.push('editor.modeHint.' + k); });
 ['draft', 'published', 'archived'].forEach(k => { dynamic.push('editor.status.' + k); dynamic.push('status.' + k); });
 ['pending', 'active', 'suspended'].forEach(k => dynamic.push('userStatus.' + k));

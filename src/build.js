@@ -237,6 +237,43 @@ function renderListingPage(o) {
   return { html: renderFile('vantara/index.html', ctx), warnings };
 }
 
+/**
+ * The listing editor's canvas: the real template with EVERY section and optional element present
+ * (the editor script fills, hides and dims them from the live config), served from the portal
+ * with <base href> pointing at the listing's minta/ folder so relative img/ paths resolve.
+ * Never written to disk, never public.
+ */
+function renderCanvas(listing, user, cfg) {
+  const agent = { name: user.full_name, agency: user.agency_name || '', phone: user.phone || '', phoneTel: telHref(user.phone) };
+  const ctx = {
+    seo: { metaTitle: cfg.street + ' · ' + cfg.settlement.name, metaDescription: '' },
+    hero: cfg.hero,
+    neighborhood: cfg.neighborhood,
+    contact: Object.assign({}, cfg.contact, { formHeadline: cfg.contact.formHeadline }),
+    legal: cfg.legal,
+    street: cfg.street,
+    settlement: cfg.settlement,
+    listingId: cfg.listingId,
+    agent,
+    firstRoom: {},
+    page: {
+      canonicalUrl: '', ogImage: '', jsonLd: '{}', year: new Date().getFullYear(),
+      heroClass: '', roomsClass: '', firstRoomBaClass: '', contactClass: '',
+      // the template's own script runs with no rooms: the editor drives the room carousel itself
+      dataJson: jsonForScript({ rooms: [], strings: { formThanks: t('page.formThanks'), formInvalid: t('page.formInvalid') } }),
+    },
+    html: { stats: '', neighborhood: '', thumbs: '', firstRoomFacts: '', firstRoomAfterImg: '<img class="aft" alt="">', floorplans: '' },
+    if: {
+      preview: false, hasHero: true, hasLead: true, hasSub: true, hasCta: true, hasStats: true, hasDisclaimer: true,
+      hasNeighborhood: true, hasRooms: true, hasFloorplans: true, hasContact: true, contactPhone: true, contactEmail: true,
+      showPhone: !!agent.phone, hasAgentPhoto: !!user.photo_file, hasLegal: true,
+    },
+  };
+  const base = '<base href="' + esc(paths.previewPath(listing)) + '">';
+  return renderFile('vantara/index.html', ctx)
+    .replace('<head>', '<head>\n' + base + '\n<meta name="robots" content="noindex, nofollow">');
+}
+
 // ---- build steps -------------------------------------------------------------------------
 
 async function loadListing(id) {
@@ -392,4 +429,4 @@ async function rebuildAll() {
   return results;
 }
 
-module.exports = { buildPreview, publish, unpublish, rebuildAll, ensurePlaceholder, renderListingPage, writeAtomic, withLock };
+module.exports = { buildPreview, publish, unpublish, rebuildAll, ensurePlaceholder, renderListingPage, renderCanvas, writeAtomic, withLock };

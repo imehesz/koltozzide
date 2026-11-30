@@ -169,6 +169,18 @@ router.get('/listings/:id/edit', wrap(async (req, res, next) => {
       id: listing.id,
       status: listing.status,
       apiBase: P + '/api/listings/' + listing.id,
+      canvasUrl: P + '/listings/' + listing.id + '/canvas',
+      canvasCss: P + '/assets/canvas.css?v=' + res.locals.v,
+      configJsonUrl: P + '/listings/' + listing.id + '/config.json',
+      exportZipUrl: P + '/listings/' + listing.id + '/export.zip',
+      profileUrl: P + '/profile',
+      dashboardUrl: P + '/',
+      placeholders: {
+        hero: P + '/assets/img/ph-hero.webp',
+        before: P + '/assets/img/ph-before.webp',
+        after: P + '/assets/img/ph-after.webp',
+        plan: P + '/assets/img/ph-plan.webp',
+      },
       previewUrl: paths.previewPath(listing),
       liveUrl: paths.livePath(listing),
       config: listingConfig.fromListing(listing),
@@ -186,11 +198,36 @@ router.get('/listings/:id/edit', wrap(async (req, res, next) => {
         maxUploadMb: Math.round(config.maxUploadBytes / 1048576),
       },
       iconSvgs: Object.fromEntries(listingConfig.NEIGHBORHOOD_ICONS.map(n => [n, icons.svg(n)])),
-      uiIcons: Object.fromEntries(['image', 'pin', 'grid', 'phone', 'code', 'eye', 'external', 'save', 'rocket']
+      uiIcons: Object.fromEntries(['image', 'pin', 'grid', 'phone', 'code', 'eye', 'external', 'save', 'rocket', 'listings', 'profile']
         .map(n => [n, require('../ui-icons').icon(n)])),
       strings: clientStrings('editor.'),
     },
   });
+}));
+
+// The editor's iframe: the real listing template, every section present, filled by editor.js.
+router.get('/listings/:id/canvas', wrap(async (req, res, next) => {
+  const listing = await listings.getForUser(req.params.id, req.user);
+  if (!listing) return next();
+  const owner = listing.user_id === req.user.id ? req.user : await knex('users').where({ id: listing.user_id }).first();
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  res.type('html').send(build.renderCanvas(listing, owner, listingConfig.fromListing(listing)));
+}));
+
+// Full export: config.json + every original photo, named exactly as the ZIP import expects
+// (hero.jpg, slot01_BEFORE.png …), so the file can be imported again as-is.
+router.get('/listings/:id/export.zip', wrap(async (req, res, next) => {
+  const listing = await listings.getForUser(req.params.id, req.user);
+  if (!listing) return next();
+  const AdmZip = require('adm-zip');
+  const path = require('path');
+  const zip = new AdmZip();
+  zip.addFile('config.json', Buffer.from(JSON.stringify(listingConfig.fromListing(listing), null, 2)));
+  const sources = await images.listSources(listing.id);
+  for (const name of Object.keys(sources)) zip.addLocalFile(sources[name], '', path.basename(sources[name]));
+  res.setHeader('Content-Disposition', 'attachment; filename="' + listing.listing_slug + '.zip"');
+  res.type('application/zip').send(zip.toBuffer());
 }));
 
 router.get('/listings/:id/config.json', wrap(async (req, res, next) => {

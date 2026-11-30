@@ -1,0 +1,50 @@
+/* Listing editor page: a toolbar on top, the live page (iframe) below it, full screen. */
+html,body.ed-body{height:100%}
+body.ed-body{margin:0;display:flex;flex-direction:column;overflow:hidden}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+
+.ed-bar{flex:none;display:flex;align-items:center;gap:12px 16px;flex-wrap:wrap;padding:10px max(2vw,12px);background:var(--card);border-bottom:1px solid var(--line);z-index:5}
+.ed-back{flex:none;display:grid;place-items:center;width:44px;height:44px;border-radius:50%;border:1px solid var(--line);background:var(--surface);color:var(--ink);text-decoration:none;font-size:20px}
+.ed-back:hover{border-color:var(--bronze)}
+.ed-title{display:grid;line-height:1.25;min-width:0;flex:1 1 220px}
+.ed-title b{font-family:"Cormorant Garamond",serif;font-weight:500;font-size:22px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ed-title small{font-size:12.5px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ed-title .url{font-size:11.5px}
+.ed-as{color:var(--warn)!important}
+.ed-tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.ed-tools .ic-wrap svg{width:16px;height:16px}
+
+.ed-save{font-size:13px;color:var(--mut);min-width:7.5em;text-align:right}
+.ed-save.saved{color:var(--ok)}
+.ed-save.saving{color:var(--mut)}
+.ed-save.dirty{color:var(--mut)}
+.ed-save.error{color:var(--err);font-weight:600}
+
+.ed-seg{display:inline-flex;padding:3px;border-radius:99px;background:var(--surface);border:1px solid var(--line)}
+.ed-seg button{min-height:34px;padding:4px 14px;border:0;border-radius:99px;background:none;color:var(--ink);font:500 13px Inter,sans-serif;cursor:pointer}
+.ed-seg button.on{background:var(--ink);color:var(--card)}
+
+.ed-stage{flex:1;min-height:0;display:flex;justify-content:center;background:var(--muted-bg);overflow:hidden}
+.ed-stage iframe{display:block;width:100%;height:100%;border:0;background:#f3ebe0}
+.ed-stage.mobile{padding:16px 0}
+.ed-stage.mobile iframe{width:390px;max-width:100%;border-radius:24px;box-shadow:0 14px 40px var(--shadow);border:1px solid var(--line)}
+
+.ed-toast{position:fixed;left:50%;bottom:24px;transform:translate(-50%,20px);z-index:50;max-width:min(560px,calc(100vw - 32px));padding:12px 18px;border-radius:14px;background:var(--ink);color:var(--card);font-size:14px;box-shadow:0 10px 30px var(--shadow);opacity:0;pointer-events:none;transition:opacity .2s,transform .2s}
+.ed-toast.show{opacity:1;transform:translate(-50%,0)}
+.ed-toast.ok{background:var(--ok)}
+.ed-toast.err{background:var(--err)}
+
+.ed-dialog{width:min(560px,calc(100vw - 32px));max-height:calc(100vh - 48px);border:1px solid var(--line);border-radius:20px;padding:24px;background:var(--card);color:var(--ink);box-shadow:0 20px 60px var(--shadow)}
+.ed-dialog::backdrop{background:rgba(35,29,24,.45)}
+.ed-dialog h2{font-family:"Cormorant Garamond",serif;font-weight:500;font-size:28px;margin:0 0 12px}
+.ed-dialog h3{font-size:15px;margin:22px 0 4px}
+.ed-dialog ul{margin:6px 0 0;padding-left:20px}
+.ed-dialog .fld{margin-top:10px}
+.ed-dialog-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:20px;flex-wrap:wrap}
+.ed-settings .row-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+
+@media(max-width:760px){
+ .ed-title{flex-basis:calc(100% - 60px)}
+ .ed-tools{width:100%;justify-content:flex-start}
+ .ed-save{min-width:0;text-align:left}
+}

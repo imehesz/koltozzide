@@ -50,8 +50,10 @@ function defaultConfig(ctx) {
       disclaimerText: '',
       stats: [],
     },
-    neighborhood: { enabled: false, headline: '', items: [] },
-    slots: SLOT_IDS.map(defaultSlot),
+    // A new listing opens in the editor looking like a finished page: 3 rooms + the neighborhood
+    // strip are on, shown with placeholder photos / hint text until the agent fills them.
+    neighborhood: { enabled: true, headline: '', items: [] },
+    slots: SLOT_IDS.map((id, i) => Object.assign(defaultSlot(id), { enabled: i < 3 })),
     contact: { enabled: true, mode: 'phone', showPhone: true, formHeadline: 'Érdekel az ingatlan?' },
     seo: { metaTitle: '', metaDescription: '' },
     legal: { disclaimer: '' },
