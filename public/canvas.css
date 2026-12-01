@@ -76,7 +76,7 @@ span.kid-edit:empty,b.kid-edit:empty{display:inline-block}
 /* ---- rooms ---- */
 .rooms.kid-empty .rleft,.rooms.kid-empty .ba,.rooms.kid-empty .hint{display:none}
 .kid-rooms-empty{grid-column:1/-1;display:grid;justify-items:center;gap:12px;padding:40px 20px;border:2px dashed #cdb89f;border-radius:22px;color:#6f6255;text-align:center}
-.track .kid-add-room{flex:0 0 calc((100% - 24px)/2.6);aspect-ratio:4/3;align-self:flex-start;border-radius:14px;text-align:center;justify-content:center}
+.lab .kid-add-room{min-height:44px;padding:6px 14px;margin-left:8px}
 .rfacts .kid-add-fact{min-height:40px;align-self:start}
 .kid-room-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:18px}
 .ba{min-height:420px}
@@ -105,3 +105,4 @@ span.kid-edit:empty,b.kid-edit:empty{display:inline-block}
 .kid-fld input,.kid-fld select{width:100%;min-height:40px;padding:8px 10px;border-radius:10px;border:1px solid #e3d6c5;background:#fbf7f1;color:#231d18;font:15px Inter,sans-serif}
 .kid-fld input:focus,.kid-fld select:focus{outline:2px solid #a2744a;border-color:transparent}
 .kid-pop-actions{display:flex;justify-content:space-between;gap:8px}
+.kid-pin-thumb{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:10px;display:block}

@@ -73,7 +73,7 @@ function renderListingPage(o) {
   // Rooms: enabled photo slots that have at least one image.
   const rooms = [];
   for (const s of cfg.slots) {
-    if (!s.enabled || s.type !== 'photo') continue;
+    if (!s.enabled || s.type !== 'photo' || !s.slideshow) continue;
     const before = has(imgName(s.id, 'BEFORE')) ? imgName(s.id, 'BEFORE') : null;
     const after = has(imgName(s.id, 'AFTER')) ? imgName(s.id, 'AFTER') : null;
     const main = before || after;
@@ -113,9 +113,11 @@ function renderListingPage(o) {
     const dim = sizes[name];
     const wh = dim ? ' width="' + dim.width + '" height="' + dim.height + '"' : '';
     const pins = slot.pins.map((p, i) => {
-      const ref = p.slotRef ? slotById.get(p.slotRef) : null;
+      // a photo can sit out of the slideshow and still show here; "not on floor plan" hides it
+      const r = p.slotRef ? slotById.get(p.slotRef) : null;
+      const ref = r && r.enabled && r.type === 'photo' && r.onPlan ? r : null;
       let img = '';
-      if (ref && ref.enabled) {
+      if (ref) {
         const n = has(imgName(ref.id, 'BEFORE')) ? imgName(ref.id, 'BEFORE')
           : has(imgName(ref.id, 'AFTER')) ? imgName(ref.id, 'AFTER') : '';
         if (n) img = thumb(n);

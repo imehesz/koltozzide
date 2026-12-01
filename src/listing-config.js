@@ -35,7 +35,7 @@ function num(v, min, max) {
 }
 
 function defaultSlot(id) {
-  return { id, enabled: false, type: 'photo', title: '', level: '', description: '', facts: [], pins: [] };
+  return { id, enabled: false, type: 'photo', slideshow: true, onPlan: true, title: '', level: '', description: '', facts: [], pins: [] };
 }
 
 function defaultConfig(ctx) {
@@ -81,6 +81,9 @@ function normalize(input, ctx) {
       id,
       enabled: bool(s.enabled, false),
       type,
+      // photo slots only: shown in the room slideshow / offered as a floor-plan pin photo
+      slideshow: bool(s.slideshow, true),
+      onPlan: bool(s.onPlan, true),
       title: str(s.title, 80),
       level: str(s.level, 120),
       description: str(s.description, 1200),

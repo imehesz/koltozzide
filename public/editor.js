@@ -62,7 +62,10 @@
   function ic(name) { return h('span', { class: 'ic-wrap', html: B.uiIcons[name] || '' }); }
   function slotById(id) { return cfg.slots.filter(function (s) { return s.id === id; })[0]; }
   function slotNo(id) { return parseInt(id.slice(4), 10); }
-  function rooms() { return cfg.slots.filter(function (s) { return s.enabled && s.type === 'photo'; }); }
+  // photos = every enabled photo slot; rooms = the ones ticked "in slideshow" (the carousel)
+  function photos() { return cfg.slots.filter(function (s) { return s.enabled && s.type === 'photo'; }); }
+  function rooms() { return photos().filter(function (s) { return s.slideshow; }); }
+  function hasPhoto(s) { return !!(imgs[s.id + '_BEFORE'] || imgs[s.id + '_AFTER']); }
   function plans() { return cfg.slots.filter(function (s) { return s.enabled && s.type === 'floorplan'; }); }
   function freeSlot() {
     var off = cfg.slots.filter(function (s) { return !s.enabled; });
@@ -71,6 +74,7 @@
   }
   function blankSlot(s, type) {
     s.type = type; s.title = ''; s.level = ''; s.description = ''; s.facts = []; s.pins = [];
+    s.slideshow = true; s.onPlan = true;
   }
 
   function toast(msg, kind) {
@@ -157,6 +161,7 @@
       saveLabel,
       h('span', { class: 'badge ' + status, text: S('status.' + status) }),
       seg,
+      h('button', { type: 'button', class: 'btn small', onclick: openImages }, ic('image'), S('images')),
       h('button', { type: 'button', class: 'btn small', onclick: openSettings }, ic('code'), S('settings')),
       h('button', { type: 'button', class: 'btn small', onclick: openPreview }, ic('eye'), S('openPreview')),
       status === 'published' ? h('a', { class: 'btn small', href: B.liveUrl, target: '_blank', rel: 'noopener' }, ic('external'), S('openLive')) : null,
@@ -281,6 +286,44 @@
     d = dialog(S('settings'), body, [{ text: S('done'), cls: 'primary' }]);
   }
 
+  /**
+   * Képek: every uploaded room photo with two ticks, "in slideshow" and "on floor plan".
+   * Unticking only hides. No upload or delete here (photos are uploaded in the slideshow).
+   */
+  function openImages() {
+    var list = h('div', { class: 'ed-imglist' });
+
+    function tick(s, key, label) {
+      var cb = h('input', { type: 'checkbox', checked: s[key] });
+      cb.addEventListener('change', function () { s[key] = cb.checked; changed(); renderAll(); draw(); });
+      return h('label', { class: 'ed-imgtick' }, cb, ' ' + label);
+    }
+
+    function draw() {
+      list.textContent = '';
+      var all = photos().filter(hasPhoto);
+      if (!all.length) { list.appendChild(h('p', { class: 'muted', text: S('imagesEmpty') })); return; }
+      all.forEach(function (s) {
+        var name = h('b', { class: 'ed-imgname', text: s.title || S('untitledRoom') + ' ' + slotNo(s.id) });
+        var pics = ['_BEFORE', '_AFTER'].filter(function (x) { return imgs[s.id + x]; }).map(function (x) {
+          return h('img', { src: imgs[s.id + x].thumb, alt: '', title: S(x === '_BEFORE' ? 'imgBefore' : 'imgAfter') });
+        });
+        list.appendChild(h('div', { class: 'ed-imgrow' + (!s.slideshow && !s.onPlan ? ' unused' : '') },
+          h('div', { class: 'ed-imgthumbs' }, pics),
+          h('div', { class: 'ed-imgmeta' },
+            name,
+            h('div', { class: 'ed-imgticks' }, tick(s, 'slideshow', S('inSlideshow')), tick(s, 'onPlan', S('onPlan'))),
+            !s.slideshow && !s.onPlan ? h('span', { class: 'small muted', text: S('notUsed') }) : null)));
+      });
+    }
+
+    var body = h('div', { class: 'ed-settings' },
+      h('p', { class: 'muted small', text: S('imagesHint') }),
+      list);
+    draw();
+    dialog(S('images'), body, [{ text: S('done'), cls: 'primary' }]);
+  }
+
   // ---- images -------------------------------------------------------------------------------
   var fileIn = h('input', { type: 'file', accept: 'image/jpeg,image/png,image/webp', hidden: true });
   document.body.appendChild(fileIn);
@@ -300,7 +343,7 @@
     if (busyEl) busyEl.classList.add('kid-busy');
     var fd = new FormData();
     fd.append('file', file);
-    api('POST', '/images/' + name, fd, true).then(function (r) {
+    return api('POST', '/images/' + name, fd, true).then(function (r) {
       imgs = r.images;
       renderAll();
       changed(); // rebuild the preview HTML with the new photo
@@ -464,6 +507,9 @@
     editable(q('#rname'), opt(path(room, 'title'), { ph: S('ph.roomTitle'), max: 80, after: refreshThumbLabels }));
     editable(q('#rlvl'), opt(path(room, 'level'), { ph: S('ph.roomLevel'), max: 120, after: refreshThumbLabels }));
     editable(q('#rtext'), opt(path(room, 'description'), { ph: S('ph.roomText'), max: 1200, multi: true }));
+    // "+ Helyiség" sits next to the section's "Helyiségek" label, not in the thumbnail strip
+    var roomsLab = q('.rooms .rwrap > .lab');
+    if (roomsLab) roomsLab.appendChild(addTile(S('addRoom'), addRoom, 'kid-add-room'));
     var prev = q('#prev'), next = q('#next');
     if (prev) prev.onclick = function () { stepRoom(-1); };
     if (next) next.onclick = function () { stepRoom(1); };
@@ -606,6 +652,9 @@
     var i = list.indexOf(slotById(curRoom));
     curRoom = list[(i + d + list.length) % list.length].id;
     renderRooms();
+    // like the live page: bring the picked thumbnail into view in the strip
+    var track = q('#track'), b = track && track.querySelector('[data-slot="' + curRoom + '"]');
+    if (b) track.scrollTo({ left: b.offsetLeft - track.offsetLeft, behavior: 'smooth' });
   }
 
   function addRoom() {
@@ -620,15 +669,25 @@
       .then(function () { renderRooms(); var n = q('#rname'); if (n) { n.scrollIntoView({ block: 'center' }); n.focus(); } });
   }
 
-  function deleteRoom(s) {
-    if (!confirm(S('deleteRoomConfirm', { name: s.title || S('untitledRoom') }))) return;
+  /** Carousel button: takes the room out of the slideshow only; its photos stay (Képek + floor plan). */
+  function removeFromSlideshow(s) {
+    if (!hasPhoto(s)) { deleteEmptyRoom(s); return; } // an empty room has nothing worth keeping
+    s.slideshow = false;
+    curRoom = null;
+    changed();
+    renderAll();
+    toast(S('removedFromSlideshow'), 'ok');
+  }
+
+  /** Frees a photo slot: clears it and every pin's link to it (and any stray image files). */
+  function deleteEmptyRoom(s) {
     var names = ['_BEFORE', '_AFTER'].map(function (x) { return s.id + x; }).filter(function (n) { return imgs[n]; });
     s.enabled = false;
     blankSlot(s, 'photo');
     cfg.slots.forEach(function (p) { p.pins.forEach(function (pin) { if (pin.slotRef === s.id) pin.slotRef = ''; }); });
     curRoom = null;
     changed();
-    Promise.all(names.map(function (n) { return api('DELETE', '/images/' + n).then(function (r) { imgs = r.images; }); }))
+    return Promise.all(names.map(function (n) { return api('DELETE', '/images/' + n).then(function (r) { imgs = r.images; }); }))
       .then(function () { renderAll(); });
   }
 
@@ -647,7 +706,7 @@
     var section = q('.rooms');
     if (!section) return;
     var list = rooms();
-    if (!slotById(curRoom) || !slotById(curRoom).enabled || slotById(curRoom).type !== 'photo') curRoom = list.length ? list[0].id : null;
+    if (list.indexOf(slotById(curRoom)) < 0) curRoom = list.length ? list[0].id : null;
     section.classList.toggle('kid-empty', !list.length);
     section.classList.remove('onlyone');
 
@@ -661,7 +720,6 @@
       b.addEventListener('click', function (e) { e.stopPropagation(); curRoom = s.id; renderRooms(); });
       track.appendChild(b);
     });
-    track.appendChild(addTile(S('addRoom'), addRoom, 'kid-add-room'));
 
     // empty state: one big button instead of the carousel
     var empty = q('.kid-rooms-empty', section);
@@ -695,7 +753,7 @@
     var acts = q('.kid-room-actions', section);
     if (!acts) { acts = c('div', { class: 'kid-room-actions' }); q('.rleft', section).insertBefore(acts, q('.thumbs', section)); }
     acts.textContent = '';
-    acts.appendChild(c('button', { type: 'button', class: 'kid-btn kid-danger', text: S('deleteRoom'), onclick: function () { deleteRoom(s); } }));
+    acts.appendChild(c('button', { type: 'button', class: 'kid-btn kid-danger', text: S('deleteRoom'), onclick: function () { removeFromSlideshow(s); } }));
 
     // before / after
     var ba = q('#ba');
@@ -813,19 +871,61 @@
     var label = c('input', { type: 'text', maxlength: 60, value: pin.label, placeholder: S('ph.pinLabel') });
     label.addEventListener('input', function () { pin.label = label.value; anchor.title = label.value; changed(); });
     label.addEventListener('keydown', function (e) { if (e.key === 'Enter') closePop(); });
-    var sel = c('select', null, c('option', { value: '', text: S('pinNoPhoto') }), rooms().map(function (r) {
+    var sel = c('select', null, c('option', { value: '', text: S('pinNoPhoto') }), photos().filter(function (r) { return r.onPlan; }).map(function (r) {
       return c('option', { value: r.id, selected: pin.slotRef === r.id ? 'selected' : null, text: r.title || S('untitledRoom') + ' ' + slotNo(r.id) });
     }));
     sel.addEventListener('change', function () { pin.slotRef = sel.value; changed(); });
+    // a plan-only photo (not in the slideshow) is "this pin's own": it can be replaced from here
+    var ref = slotById(pin.slotRef);
+    var own = ref && ref.enabled && ref.type === 'photo' && !ref.slideshow ? ref : null;
+    label.addEventListener('input', function () { if (own) own.title = label.value; });
+    var refImg = ref && ref.enabled && (imgs[ref.id + '_BEFORE'] || imgs[ref.id + '_AFTER']);
     openPop(anchor, [
       c('b', { text: S('pinTitle', { n: s.pins.indexOf(pin) + 1 }) }),
       c('label', { class: 'kid-fld' }, S('pinLabel'), label),
+      refImg ? c('img', { class: 'kid-pin-thumb', src: refImg.thumb, alt: '' }) : null,
+      c('button', { type: 'button', class: 'kid-btn', text: own ? S('pinReplace') : S('pinUpload'),
+        onclick: function () { pickFile(function (f) { pinUpload(s, pin, own, f); }); } }),
       c('label', { class: 'kid-fld' }, S('pinRoom'), sel),
       c('div', { class: 'kid-pop-actions' },
         c('button', { type: 'button', class: 'kid-btn kid-danger', text: S('deletePin'), onclick: function () { s.pins.splice(s.pins.indexOf(pin), 1); changed(); closePop(); renderPlans(); } }),
         c('button', { type: 'button', class: 'kid-btn kid-primary', text: S('done'), onclick: closePop })),
     ]);
     label.focus();
+  }
+
+  /**
+   * Upload a photo straight onto a pin. Behind the scenes it's a photo slot with
+   * slideshow off (shows only on the floor plan); `own` = the pin's existing one to replace.
+   */
+  function pinUpload(plan, pin, own, file) {
+    var slot = own;
+    var stale = [];
+    if (!slot) {
+      slot = freeSlot();
+      if (!slot) { toast(S('noFreeSlot'), 'err'); return; }
+      stale = ['_BEFORE', '_AFTER'].filter(function (x) { return imgs[slot.id + x]; });
+      blankSlot(slot, 'photo');
+      slot.enabled = true;
+      slot.slideshow = false;
+      slot.title = pin.label || '';
+    }
+    closePop();
+    toast(S('pinUploading'));
+    Promise.all(stale.map(function (x) { return api('DELETE', '/images/' + slot.id + x).then(function (r) { imgs = r.images; }); }))
+      .then(function () { return upload(slot.id + '_BEFORE', file); })
+      .then(function () {
+        if (!imgs[slot.id + '_BEFORE']) { // upload refused: undo the new slot
+          if (!own) { slot.enabled = false; blankSlot(slot, 'photo'); changed(); }
+          return;
+        }
+        pin.slotRef = slot.id;
+        changed();
+        renderPlans();
+        toast(S('pinUploaded'), 'ok');
+        var b = doc.querySelectorAll('[data-plan="' + plan.id + '"] .pin')[plan.pins.indexOf(pin)];
+        if (b) pinPopover(plan, b, pin);
+      });
   }
 
   // ---- contact ------------------------------------------------------------------------------
