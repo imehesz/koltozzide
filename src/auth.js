@@ -102,8 +102,23 @@ function requireUser(req, res, next) {
   res.redirect(config.portalPath + '/login');
 }
 
+/*
+ * Roles: 'superadmin' (the single .env account), 'admin' (an agent the superadmin promoted), 'agent'.
+ * Admins get the whole admin page and keep their own listings. Only the superadmin may manage admins
+ * (promote, demote, edit, suspend); nobody manages the superadmin from the UI.
+ */
+function isAdmin(u) {
+  return !!u && (u.role === 'superadmin' || u.role === 'admin');
+}
+
+/** May `actor` edit / suspend / approve the account `target` on the admin page? */
+function canManage(actor, target) {
+  if (!isAdmin(actor) || !target || target.role === 'superadmin') return false;
+  return actor.role === 'superadmin' || target.role === 'agent';
+}
+
 function requireAdmin(req, res, next) {
-  if (req.user && req.user.role === 'superadmin') return next();
+  if (isAdmin(req.user)) return next();
   if (wantsJson(req)) return res.status(403).json({ error: 'auth.forbidden' });
   res.status(403).render('error', { title: '403', message: require('./i18n').t('auth.forbidden') });
 }
@@ -144,5 +159,6 @@ function logInAndRedirect(req, res, next, user, url) {
 
 module.exports = {
   hashPassword, checkPassword, seedSuperadmin, loadUser, requireUser, requireAdmin, sameOrigin, saveAndRedirect, logInAndRedirect,
+  isAdmin, canManage,
   readAgentForm, agentFormError, MIN_PASSWORD, EMAIL_RE,
 };

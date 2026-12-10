@@ -1,5 +1,5 @@
 'use strict';
-// Superadmin control panel at /agentportal/admin.
+// Admin control panel at /agentportal/admin (superadmin + promoted admins; see auth.canManage).
 const express = require('express');
 const config = require('../config');
 const { knex, now } = require('../db');
@@ -49,6 +49,8 @@ async function renderAdmin(req, res, agentForm) {
     users: users.map(u => Object.assign(u, { counts: byUser[u.id] || { published: 0, total: 0 } })),
     agentForm: agentForm || null,
     minPassword: auth.MIN_PASSWORD,
+    canManage: u => auth.canManage(req.user, u),
+    canPromote: req.user.role === 'superadmin',
   }, await headerCounts()));
 }
 
@@ -65,13 +67,24 @@ router.get('/listings', wrap(async (req, res) => {
   }, await headerCounts()));
 }));
 
-/** An agent the admin may edit (the superadmin account is managed by .env + Profile). */
-async function editableAgent(id) {
+/**
+ * An account the logged-in admin may edit: never the superadmin (.env + Profile), and admins only by
+ * the superadmin (see auth.canManage).
+ */
+async function editableAgent(id, actor) {
   const u = await knex('users').where({ id: parseInt(id, 10) || 0 }).first();
-  return u && u.role !== 'superadmin' ? u : null;
+  return auth.canManage(actor, u) ? u : null;
 }
 
-const pick = u => Object.fromEntries(AGENT_FIELDS.map(k => [k, u[k] === null || u[k] === undefined ? '' : u[k]]));
+const pick = u => Object.assign(
+  Object.fromEntries(AGENT_FIELDS.map(k => [k, u[k] === null || u[k] === undefined ? '' : u[k]])),
+  { is_admin: u.role === 'admin' });
+
+/** Role from the "Admin" tick: only the superadmin's tick counts, anyone else keeps `current`. */
+function postedRole(req, current) {
+  if (req.user.role !== 'superadmin') return current;
+  return req.body.is_admin ? 'admin' : 'agent';
+}
 
 // ?agent=new opens the empty form, ?agent=<id> opens it filled with that agent; no param = hidden.
 router.get('/', wrap(async (req, res) => {
@@ -80,7 +93,7 @@ router.get('/', wrap(async (req, res) => {
   if (which === 'new') {
     form = { mode: 'new', values: { listing_limit: DEFAULT_LIMIT }, error: null };
   } else if (which) {
-    const u = await editableAgent(which);
+    const u = await editableAgent(which, req.user);
     if (u) form = { mode: 'edit', id: u.id, values: pick(u), error: null };
   }
   return renderAdmin(req, res, form);
@@ -102,12 +115,13 @@ async function readPosted(req, exceptId) {
 // The password is set by the admin (or generated in the form) and is never echoed back by the server.
 router.post('/agents', wrap(async (req, res, next) => {
   const { values, pw, errKey } = await readPosted(req, null);
-  if (errKey) return renderAdmin(req, res, { mode: 'new', values, error: t(errKey) });
+  const role = postedRole(req, 'agent');
+  if (errKey) return renderAdmin(req, res, { mode: 'new', values: Object.assign({}, values, { is_admin: role === 'admin' }), error: t(errKey) });
 
   const ts = now();
   await knex('users').insert(Object.assign({}, values, {
     password_hash: await auth.hashPassword(pw),
-    role: 'agent',
+    role,
     status: 'active',
     created_at: ts,
     updated_at: ts,
@@ -120,15 +134,17 @@ router.post('/agents', wrap(async (req, res, next) => {
 
 // Edit an agent: same form. Empty password = keep the current one.
 router.post('/agents/:id', wrap(async (req, res, next) => {
-  const u = await editableAgent(req.params.id);
+  const u = await editableAgent(req.params.id, req.user);
   if (!u) {
     flash(req, 'err', 'admin.cannotChange');
     return auth.saveAndRedirect(req, res, next, P);
   }
   const { values, pw, errKey } = await readPosted(req, u.id);
-  if (errKey) return renderAdmin(req, res, { mode: 'edit', id: u.id, values, error: t(errKey) });
+  const role = postedRole(req, u.role);
+  if (errKey) return renderAdmin(req, res, { mode: 'edit', id: u.id, values: Object.assign({}, values, { is_admin: role === 'admin' }), error: t(errKey) });
 
-  const fields = Object.assign({}, values, { updated_at: now() });
+  // A role change takes effect on the next click: loadUser reads the role from the DB on every request.
+  const fields = Object.assign({}, values, { role, updated_at: now() });
   if (pw) {
     fields.password_hash = await auth.hashPassword(pw);
     fields.password_changed_at = fields.updated_at; // signs the agent out everywhere (see auth.loadUser)
@@ -156,10 +172,11 @@ router.post('/agents/:id', wrap(async (req, res, next) => {
 router.post('/agents/:id/status', wrap(async (req, res, next) => {
   const id = parseInt(req.params.id, 10);
   const status = String(req.body.status || '');
-  if (!STATUSES.includes(status) || id === req.user.id) {
+  const target = await knex('users').where({ id: id || 0 }).first();
+  if (!STATUSES.includes(status) || id === req.user.id || !auth.canManage(req.user, target)) {
     flash(req, 'err', 'admin.cannotChange');
   } else {
-    await knex('users').where({ id }).whereNot({ role: 'superadmin' }).update({ status, updated_at: now() });
+    await knex('users').where({ id }).update({ status, updated_at: now() });
     // Sessions of a suspended agent die on their next request (loadUser checks status).
     await landing.rebuild(); // the landing page lists active agents only
     flash(req, 'ok', 'admin.statusChanged');

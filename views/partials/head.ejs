@@ -17,7 +17,7 @@
   <nav class="menu">
     <a href="<%= portalPath %>/" class="<%= navActive === 'dashboard' ? 'on' : '' %>"><%- icon('listings') %><%= t('nav.listings') %></a>
     <a href="<%= portalPath %>/profile" class="<%= navActive === 'profile' ? 'on' : '' %>"><%- icon('profile') %><%= t('nav.profile') %></a>
-    <% if (me.role === 'superadmin') { %><a href="<%= portalPath %>/admin" class="<%= navActive === 'admin' ? 'on' : '' %>"><%- icon('admin') %><%= t('nav.admin') %></a><% } %>
+    <% if (me.role === 'superadmin' || me.role === 'admin') { %><a href="<%= portalPath %>/admin" class="<%= navActive === 'admin' ? 'on' : '' %>"><%- icon('admin') %><%= t('nav.admin') %></a><% } %>
     <form method="post" action="<%= portalPath %>/logout"><button type="submit" class="linklike"><%- icon('logout') %><%= t('nav.logout') %></button></form>
   </nav>
   <% } else { %>

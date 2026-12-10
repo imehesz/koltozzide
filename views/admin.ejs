@@ -22,6 +22,10 @@
       </div>
       <label><%= t('admin.limit') %><input type="number" name="listing_limit" value="<%= vals.listing_limit %>" min="0" max="1000" class="num"><small><%= t('admin.newAgentLimitHint') %></small></label>
     </div>
+    <% if (canPromote) { %>
+    <label class="check"><input type="checkbox" name="is_admin" value="1" <%= vals.is_admin ? 'checked' : '' %>> <%= t('admin.isAdmin') %></label>
+    <small class="muted"><%= t('admin.isAdminHint') %></small>
+    <% } %>
     <div class="form-actions">
       <button type="submit" class="btn primary"><%= editing ? t('admin.save') : t('admin.createAgent') %></button>
       <a class="btn" href="<%= portalPath %>/admin"><%= t('admin.cancel') %></a>
@@ -41,14 +45,14 @@
     <tbody>
     <% users.forEach(function (u) { %>
       <tr>
-        <td data-label="<%= t('field.fullName') %>"><span><b><%= u.full_name %></b><% if (u.agency_name) { %><br><small class="muted"><%= u.agency_name %></small><% } %><% if (u.role === 'superadmin') { %><br><small class="badge published">admin</small><% } %></span></td>
+        <td data-label="<%= t('field.fullName') %>"><span><b><%= u.full_name %></b><% if (u.agency_name) { %><br><small class="muted"><%= u.agency_name %></small><% } %><% if (u.role === 'superadmin' || u.role === 'admin') { %><br><small class="badge published">admin</small><% } %></span></td>
         <td data-label="<%= t('field.email') %>"><span class="break"><%= u.email %></span></td>
         <td data-label="<%= t('field.phone') %>"><%= u.phone || '–' %></td>
         <td data-label="<%= t('admin.status') %>"><span><span class="badge <%= u.status %>"><%= t('userStatus.' + u.status) %></span><br><small class="muted"><%= (u.created_at || '').slice(0, 10) %></small></span></td>
         <td data-label="<%= t('admin.listings') %>"><%= t('admin.liveOfTotal', { live: u.counts.published, total: u.counts.total }) %></td>
         <td data-label="<%= t('admin.limit') %>"><%= u.listing_limit %></td>
         <td class="actions-cell"><div class="row-actions">
-          <% if (u.role !== 'superadmin') { %>
+          <% if (canManage(u) && u.id !== me.id) { %>
             <a class="btn small" href="<%= portalPath %>/admin?agent=<%= u.id %>#ugynok-urlap"><%= t('admin.edit') %></a>
             <% if (u.status !== 'active') { %>
             <form method="post" action="<%= portalPath %>/admin/agents/<%= u.id %>/status" class="inline"><input type="hidden" name="status" value="active"><button class="btn small primary"><%= t('admin.approve') %></button></form>

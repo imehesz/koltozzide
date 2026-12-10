@@ -145,6 +145,8 @@
   "admin.save": "Mentés",
   "admin.approve": "Jóváhagyás",
   "admin.suspend": "Felfüggesztés",
+  "admin.isAdmin": "Admin jogosultság",
+  "admin.isAdminHint": "Az admin jóváhagyhat, szerkeszthet és felfüggeszthet ügynököket, és minden hirdetést lát és szerkeszthet. A saját hirdetései megmaradnak. Adminokat csak te nevezhetsz ki vagy vehetsz vissza.",
   "admin.cannotChange": "Ennek a fióknak az állapota nem módosítható.",
   "admin.statusChanged": "Állapot módosítva.",
   "admin.badLimit": "Érvénytelen limit.",

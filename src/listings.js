@@ -9,13 +9,13 @@ const images = require('./images');
 const paths = require('./paths');
 const { cleanStreetName, listingSlug } = require('./slug');
 
-/** The listing if `user` owns it (or is superadmin), otherwise null. */
+/** The listing if `user` owns it (or is an admin: the admin listings tab links to every editor), otherwise null. */
 async function getForUser(id, user) {
   const n = parseInt(id, 10);
   if (!n || !user) return null;
   const listing = await knex('listings').where({ id: n }).first();
   if (!listing) return null;
-  if (listing.user_id !== user.id && user.role !== 'superadmin') return null;
+  if (listing.user_id !== user.id && !require('./auth').isAdmin(user)) return null;
   return listing;
 }
 
