@@ -42,6 +42,15 @@ const config = {
   sessionSecret: env.SESSION_SECRET || 'dev-only-secret',
   cookieSecure: bool(env.COOKIE_SECURE, false),
   superadmin: { email: env.SUPERADMIN_EMAIL, password: env.SUPERADMIN_PASSWORD },
+  // Outgoing email (src/mailer.js). Empty SMTP_HOST = messages are only printed to the console.
+  mail: {
+    host: (env.SMTP_HOST || '').trim(),
+    port: parseInt(env.SMTP_PORT || '587', 10),
+    secure: bool(env.SMTP_SECURE, false),
+    user: env.SMTP_USER || '',
+    pass: env.SMTP_PASS || '',
+    from: env.MAIL_FROM || '"koltozzide.hu" <noreply@koltozzide.hu>',
+  },
   maxUploadBytes: parseFloat(env.MAX_UPLOAD_MB || '25') * 1024 * 1024,
   maxZipBytes: parseFloat(env.MAX_ZIP_MB || '200') * 1024 * 1024,
   templatesDir: path.join(ROOT, 'templates'),

@@ -78,7 +78,16 @@ SESSION_SECRET=...            # long random string: openssl rand -hex 32
 COOKIE_SECURE=true
 SUPERADMIN_EMAIL=...
 SUPERADMIN_PASSWORD=...
+SMTP_HOST=smtp.eu.mailgun.org # outgoing email (password reset); EU-region Mailgun domain
+SMTP_PORT=587
+SMTP_SECURE=false
+SMTP_USER=...                 # SMTP login of the koltozzide.hu domain in Mailgun
+SMTP_PASS=...
+MAIL_FROM='"koltozzide.hu" <noreply@koltozzide.hu>'
 ```
+
+Check outgoing email with `node src/mailer.js --test you@example.com` (locally it lands in
+Mailpit, http://localhost:8025).
 
 The pm2 user must own `/var/www/koltozzide.hu` (the app writes the pages there). Start with
 `NODE_ENV=production pm2 start src/server.js --name koltozzidehu -- --rebuild-all`: every restart
