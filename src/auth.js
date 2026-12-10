@@ -75,7 +75,10 @@ async function loadUser(req, res, next) {
   if (req.session && req.session.userId) {
     try {
       const u = await knex('users').where({ id: req.session.userId }).first();
-      if (u && u.status === 'active') {
+      // After a password reset every session that logged in BEFORE it is signed out (other devices).
+      // loginAt / password_changed_at are both 'YYYY-MM-DD HH:MM:SS' UTC strings, so they compare as text.
+      const staleLogin = u && u.password_changed_at && !(req.session.loginAt >= u.password_changed_at);
+      if (u && u.status === 'active' && !staleLogin) {
         req.user = u;
         res.locals.me = u;
       } else {
@@ -129,7 +132,17 @@ function saveAndRedirect(req, res, next, url) {
   req.session.save(err => (err ? next(err) : res.redirect(url)));
 }
 
+/** Log a user into a fresh session (new session id) and redirect. loginAt: see loadUser. */
+function logInAndRedirect(req, res, next, user, url) {
+  req.session.regenerate(err => {
+    if (err) return next(err);
+    req.session.userId = user.id;
+    req.session.loginAt = now();
+    saveAndRedirect(req, res, next, url);
+  });
+}
+
 module.exports = {
-  hashPassword, checkPassword, seedSuperadmin, loadUser, requireUser, requireAdmin, sameOrigin, saveAndRedirect,
+  hashPassword, checkPassword, seedSuperadmin, loadUser, requireUser, requireAdmin, sameOrigin, saveAndRedirect, logInAndRedirect,
   readAgentForm, agentFormError, MIN_PASSWORD, EMAIL_RE,
 };

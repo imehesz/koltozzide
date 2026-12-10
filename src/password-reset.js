@@ -111,7 +111,17 @@ function resetUrl(raw) {
  * caller shows the same answer either way, so the form can't be used to discover accounts.
  * Returns a short outcome string for logs/tests: 'sent' | 'no-user' | 'skipped' | 'rate-limited'.
  */
-async function requestReset(email, ip) {
+// The route doesn't await requestReset, so quick repeated submits would run side by side and all pass
+// the per-user count before any token row exists. Running them one after another (single process)
+// keeps the limit exact.
+let queue = Promise.resolve();
+function requestReset(email, ip) {
+  const job = queue.then(() => requestResetNow(email, ip));
+  queue = job.catch(() => {});
+  return job;
+}
+
+async function requestResetNow(email, ip) {
   const user = await knex('users').where({ email: String(email || '').trim().toLowerCase() }).first();
   if (!user) return 'no-user';
   if (user.role === 'superadmin' || user.status !== 'active') return 'skipped';

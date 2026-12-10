@@ -1,0 +1,21 @@
+<%- include('partials/head', { bodyClass: 'auth-page' }) %>
+<%- include('partials/auth-open') %>
+<% if (!valid) { %>
+  <h1><%= t('reset.invalidTitle') %></h1>
+  <p class="muted"><%= t('reset.invalidText') %></p>
+  <a class="btn primary wide" href="<%= portalPath %>/forgot"><%= t('reset.newLink') %></a>
+  <p class="muted center"><a href="<%= portalPath %>/login"><%= t('forgot.backToLogin') %></a></p>
+<% } else { %>
+  <h1><%= t('reset.title') %></h1>
+  <p class="muted"><%= t('reset.intro', { email: email }) %></p>
+  <% if (error) { %><div class="flash err"><%= error %></div><% } %>
+  <form method="post" action="<%= portalPath %>/reset/<%= token %>" class="form">
+    <%# hidden username field: lets password managers save the new password for the right account %>
+    <input type="email" name="username" value="<%= email %>" autocomplete="username" hidden readonly>
+    <label><%= t('reset.password') %><input type="password" name="password" required minlength="8" autocomplete="new-password" autofocus><small><%= t('register.passwordHint') %></small></label>
+    <label><%= t('reset.password2') %><input type="password" name="password2" required minlength="8" autocomplete="new-password"></label>
+    <button type="submit" class="btn primary wide"><%= t('reset.submit') %></button>
+  </form>
+<% } %>
+<%- include('partials/auth-close') %>
+<%- include('partials/foot') %>

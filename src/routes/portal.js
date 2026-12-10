@@ -41,11 +41,7 @@ router.post('/login', wrap(async (req, res, next) => {
   else if (u.status !== 'active') error = t('login.suspended');
   if (error) return res.status(401).render('login', { title: t('login.title'), email, error });
 
-  req.session.regenerate(err => {
-    if (err) return next(err);
-    req.session.userId = u.id;
-    auth.saveAndRedirect(req, res, next, P + (u.role === 'superadmin' ? '/admin' : '/'));
-  });
+  auth.logInAndRedirect(req, res, next, u, P + (u.role === 'superadmin' ? '/admin' : '/'));
 }));
 
 router.post('/logout', (req, res) => {
@@ -116,6 +112,53 @@ router.post('/forgot', (req, res) => {
     .catch(e => console.error('[forgot] sending failed for %s: %s', email, e.message));
   res.render('forgot', Object.assign(view, { sent: true }));
 });
+
+// ---- set a new password from the emailed link ----------------------------------------------------
+
+// The token sits in the URL: never send it on as a Referer (the page loads Google Fonts) and never
+// let a browser or proxy cache the page.
+function resetHeaders(res) {
+  res.set('Referrer-Policy', 'no-referrer');
+  res.set('Cache-Control', 'no-store');
+}
+
+// GET only shows the form: it must NOT use up the token (email scanners open links too).
+router.get('/reset/:token', wrap(async (req, res) => {
+  resetHeaders(res);
+  const found = await require('../password-reset').findValid(req.params.token);
+  if (!found) return res.status(410).render('reset', { title: t('reset.invalidTitle'), valid: false });
+  res.render('reset', { title: t('reset.title'), valid: true, token: req.params.token, email: found.user.email, error: null });
+}));
+
+router.post('/reset/:token', wrap(async (req, res, next) => {
+  resetHeaders(res);
+  const pr = require('../password-reset');
+  const token = req.params.token;
+  const found = await pr.findValid(token);
+  if (!found) return res.status(410).render('reset', { title: t('reset.invalidTitle'), valid: false });
+
+  const pw = String(req.body.password || '');
+  let errKey = null;
+  if (pw.length < auth.MIN_PASSWORD) errKey = 'register.badPassword';
+  else if (pw !== String(req.body.password2 || '')) errKey = 'reset.mismatch';
+  if (errKey) {
+    return res.status(400).render('reset', {
+      title: t('reset.title'), valid: true, token, email: found.user.email, error: t(errKey),
+    });
+  }
+
+  const user = await pr.resetPassword(token, pw);
+  if (!user) return res.status(410).render('reset', { title: t('reset.invalidTitle'), valid: false });
+  console.log('[reset] new password set for user %d', user.id);
+  // fresh session, logged in, AFTER password_changed_at, so this device stays in and all others drop out
+  req.session.regenerate(err => {
+    if (err) return next(err);
+    req.session.userId = user.id;
+    req.session.loginAt = now();
+    flash(req, 'ok', 'reset.done');
+    auth.saveAndRedirect(req, res, next, P + '/');
+  });
+}));
 
 // ---- everything below needs a logged-in, active user -----------------------------------------
 
