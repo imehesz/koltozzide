@@ -75,6 +75,48 @@ router.post('/register', wrap(async (req, res) => {
   res.render('register-done', { title: t('register.doneTitle') });
 }));
 
+// ---- forgotten password ----------------------------------------------------------------------
+
+// The visitor's real IP: behind Cloudflare -> Apache -> Node, req.ip is a Cloudflare edge address
+// (shared by many people), so prefer the header Cloudflare adds. It can be faked by someone hitting
+// the server directly, which only dodges THIS limit; the per-account limit lives in the DB.
+const clientIp = req => req.get('cf-connecting-ip') || req.ip;
+
+// Per-IP limit on the forgot form, in memory (resets on restart; fine for one small process).
+const FORGOT_MAX_PER_IP = 10;
+const FORGOT_WINDOW_MS = 15 * 60 * 1000;
+const forgotHits = new Map(); // ip -> [timestamps]
+function forgotTooMany(ip) {
+  const cutoff = Date.now() - FORGOT_WINDOW_MS;
+  const hits = (forgotHits.get(ip) || []).filter(ts => ts > cutoff);
+  hits.push(Date.now());
+  forgotHits.set(ip, hits);
+  if (forgotHits.size > 5000) { // don't grow forever: drop IPs with nothing recent
+    for (const [k, v] of forgotHits) if (!v.some(ts => ts > cutoff)) forgotHits.delete(k);
+  }
+  return hits.length > FORGOT_MAX_PER_IP;
+}
+
+router.get('/forgot', (req, res) => {
+  if (req.user) return res.redirect(P + '/');
+  res.render('forgot', { title: t('forgot.title'), email: '', error: null, sent: false });
+});
+
+router.post('/forgot', (req, res) => {
+  const email = clip(req.body.email, 191).toLowerCase();
+  const view = { title: t('forgot.title'), email, error: null, sent: false };
+  if (!auth.EMAIL_RE.test(email)) return res.status(400).render('forgot', Object.assign(view, { error: t('register.badEmail') }));
+  const ip = clientIp(req);
+  if (forgotTooMany(ip)) return res.status(429).render('forgot', Object.assign(view, { error: t('forgot.tooMany') }));
+
+  // Not awaited on purpose: the answer must come back equally fast whether or not the address has an
+  // account (sending takes a second), otherwise the timing would tell. Failures only go to the log.
+  require('../password-reset').requestReset(email, ip)
+    .then(outcome => { if (outcome !== 'sent') console.log('[forgot] %s: %s', email, outcome); })
+    .catch(e => console.error('[forgot] sending failed for %s: %s', email, e.message));
+  res.render('forgot', Object.assign(view, { sent: true }));
+});
+
 // ---- everything below needs a logged-in, active user -----------------------------------------
 
 router.use(auth.requireUser);

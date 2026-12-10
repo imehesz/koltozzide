@@ -8,6 +8,7 @@
     <label><%= t('field.password') %><input type="password" name="password" required autocomplete="current-password"></label>
     <button type="submit" class="btn primary wide"><%= t('login.submit') %></button>
   </form>
+  <p class="center"><a href="<%= portalPath %>/forgot"><%= t('login.forgotLink') %></a></p>
   <p class="muted center"><%= t('login.noAccount') %> <a href="<%= portalPath %>/register"><%= t('login.registerLink') %></a></p>
 <%- include('partials/auth-close') %>
 <%- include('partials/foot') %>

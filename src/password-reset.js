@@ -7,11 +7,14 @@
  *  - Single use, expires after TOKEN_TTL_MINUTES. Issuing a new token cancels the user's older ones.
  *  - Resetting sets users.password_changed_at, which signs out every other session (see auth.loadUser).
  *
- * Routes (forgot / reset pages) and the email itself come in the next steps.
+ * Used by the /forgot and /reset/:token routes in routes/portal.js.
  */
 const crypto = require('crypto');
+const config = require('./config');
 const { knex, now } = require('./db');
+const { t } = require('./i18n');
 const auth = require('./auth');
+const mailer = require('./mailer');
 
 const TOKEN_TTL_MINUTES = 60;
 
@@ -94,4 +97,35 @@ async function recentCount(where, minutes) {
   return Number(r.n) || 0;
 }
 
-module.exports = { createToken, findValid, resetPassword, recentCount, TOKEN_TTL_MINUTES };
+const MAX_PER_USER_PER_HOUR = 3;
+
+/** Absolute URL of the "set a new password" page for a raw token. */
+function resetUrl(raw) {
+  return config.origin + config.portalPath + '/reset/' + raw;
+}
+
+/**
+ * "Forgot password" for an email address. Sends the reset email only when it belongs to an ACTIVE
+ * agent who hasn't asked MAX_PER_USER_PER_HOUR times already. Everyone else (unknown address,
+ * pending/suspended, superadmin whose password lives in .env) silently gets nothing, and the
+ * caller shows the same answer either way, so the form can't be used to discover accounts.
+ * Returns a short outcome string for logs/tests: 'sent' | 'no-user' | 'skipped' | 'rate-limited'.
+ */
+async function requestReset(email, ip) {
+  const user = await knex('users').where({ email: String(email || '').trim().toLowerCase() }).first();
+  if (!user) return 'no-user';
+  if (user.role === 'superadmin' || user.status !== 'active') return 'skipped';
+  if ((await recentCount({ userId: user.id }, 60)) >= MAX_PER_USER_PER_HOUR) return 'rate-limited';
+
+  const raw = await createToken(user.id, ip);
+  await mailer.send({
+    to: user.email,
+    subject: t('mail.reset.subject'),
+    text: t('mail.reset.body', { name: user.full_name, url: resetUrl(raw) }),
+  });
+  return 'sent';
+}
+
+module.exports = {
+  createToken, findValid, resetPassword, recentCount, requestReset, resetUrl, TOKEN_TTL_MINUTES, MAX_PER_USER_PER_HOUR,
+};

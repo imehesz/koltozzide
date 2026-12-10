@@ -1,0 +1,18 @@
+<%- include('partials/head', { bodyClass: 'auth-page' }) %>
+<%- include('partials/auth-open') %>
+<% if (sent) { %>
+  <h1><%= t('forgot.sentTitle') %></h1>
+  <p class="muted"><%= t('forgot.sentText', { email: email }) %></p>
+  <a class="btn primary wide" href="<%= portalPath %>/login"><%= t('forgot.backToLogin') %></a>
+<% } else { %>
+  <h1><%= t('forgot.title') %></h1>
+  <p class="muted"><%= t('forgot.intro') %></p>
+  <% if (error) { %><div class="flash err"><%= error %></div><% } %>
+  <form method="post" action="<%= portalPath %>/forgot" class="form">
+    <label><%= t('field.email') %><input type="email" name="email" value="<%= email %>" required maxlength="191" autocomplete="email" autofocus></label>
+    <button type="submit" class="btn primary wide"><%= t('forgot.submit') %></button>
+  </form>
+  <p class="muted center"><a href="<%= portalPath %>/login"><%= t('forgot.backToLogin') %></a></p>
+<% } %>
+<%- include('partials/auth-close') %>
+<%- include('partials/foot') %>
