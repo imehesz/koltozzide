@@ -129,7 +129,10 @@ router.post('/agents/:id', wrap(async (req, res, next) => {
   if (errKey) return renderAdmin(req, res, { mode: 'edit', id: u.id, values, error: t(errKey) });
 
   const fields = Object.assign({}, values, { updated_at: now() });
-  if (pw) fields.password_hash = await auth.hashPassword(pw);
+  if (pw) {
+    fields.password_hash = await auth.hashPassword(pw);
+    fields.password_changed_at = fields.updated_at; // signs the agent out everywhere (see auth.loadUser)
+  }
   await knex('users').where({ id: u.id }).update(fields);
 
   // Name / agency / phone are baked into the agent's pages: rebuild them in the background.
